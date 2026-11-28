@@ -806,6 +806,8 @@ async function mapRoutes() {
   const scan = repoScan;
   const run = ++rmRun;
   const folder = $('rm-folder').value.trim() || RM_FOLDERS;
+  // Beans reads the same files: say which folders.
+  $('bm-from').textContent = `from the XML files under ${folderNames(folder).join(', ')} (as Routes)`;
   const all = filesUnder(scan.files, folder, '.xml');
   const list = all.slice(0, EP_MAX_FILES);
   $('rm-result').hidden = false;
