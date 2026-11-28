@@ -86,6 +86,23 @@
         </div>
         <div id="repo-tree" class="repo-tree"></div>
       </section>
+      <section id="ep-result" class="card" hidden>
+        <div class="card-title rf-title">Endpoints <span id="ep-state" class="state"></span>
+          <span class="rf-all">
+            <span class="ep-folder-label">Java files under folder</span>
+            <input id="ep-folder" aria-label="Folder name" placeholder="endpoint" autocomplete="off">
+            <button id="ep-go" type="button">Map endpoints</button>
+            <button id="ep-copy" type="button" hidden>Copy</button>
+          </span>
+        </div>
+        <p id="ep-note" class="note" hidden></p>
+        <div class="table-wrap">
+          <table id="ep-table" hidden>
+            <thead><tr><th>HTTP</th><th>Path</th><th>Endpoint</th><th>File</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
     </section>
 
     <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>

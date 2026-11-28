@@ -607,6 +607,128 @@ $('repo-form').addEventListener('submit', async e => {
   setRepoStatus(`Scanned ${where}: ${files.length} file${files.length === 1 ? '' : 's'}${capped ? ` (stopped at ${MAX_REPO_FILES}; scan a folder with Path)` : ''}.`, capped);
   $('repo-result').hidden = false;
   drawRepoTree();
+  mapEndpoints();
+});
+
+// ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
+
+const EP_MAX_FILES = 300;
+const EP_PARALLEL = 6;
+let epRows = [];
+let epRun = 0;  // a newer run makes an older one stop drawing
+$('ep-folder').value = store.get('epFolder') || 'endpoint';
+$('ep-folder').addEventListener('input', () => store.set('epFolder', $('ep-folder').value.trim()));
+$('ep-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapEndpoints(); } });
+$('ep-go').addEventListener('click', () => mapEndpoints());
+
+// The .java files with a folder of that name (any level) in their path, e.g. .../com/bank/endpoint/AccountEndpoint.java.
+function endpointFiles(paths, folder) {
+  const name = folder.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+  return paths.filter(p => /\.java$/i.test(p) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name));
+}
+
+async function mapEndpoints() {
+  if (!repoScan) return;
+  const scan = repoScan;
+  const run = ++epRun;
+  const folder = $('ep-folder').value.trim() || 'endpoint';
+  const all = endpointFiles(scan.files, folder);
+  const list = all.slice(0, EP_MAX_FILES);
+  $('ep-result').hidden = false;
+  $('ep-copy').hidden = true;
+  $('ep-table').hidden = true;
+  $('ep-state').textContent = 'reading…';
+  $('ep-state').className = 'state';
+  epRows = [];
+  const note = (text, bad = false) => { $('ep-note').textContent = text; $('ep-note').className = 'note' + (bad ? ' error' : ''); $('ep-note').hidden = !text; };
+  if (!list.length) {
+    $('ep-state').textContent = '';
+    note(`No .java file is under a folder named "${folder}" here. Change the folder name and click Map endpoints.`);
+    return;
+  }
+  note('');
+  const conn = connection();
+  const failed = [];
+  let done = 0, noMapping = 0;
+  const queue = list.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const file = queue.shift();
+      const res = await fetchFile({ key: 'ep', label: 'Endpoint', url: file }, scan.cfg, conn);
+      if (run !== epRun) return;
+      done++;
+      $('ep-state').textContent = `reading ${done} of ${list.length} files…`;
+      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
+      const found = Java.analyse(res.content, '').endpoints;
+      if (!found.length) noMapping++;
+      for (const e of found) {
+        for (const path of e.paths.length ? e.paths : ['']) {
+          epRows.push({ methods: e.methods.join(', '), path, cls: e.className, method: e.methodName, line: e.declLine, file, browse: res.loc.browseUrl });
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  if (run !== epRun) return;
+  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  epRows.sort((a, b) => byText(a.path, b.path) || byText(a.methods, b.methods) || byText(a.file, b.file));
+  drawEndpointTable(scan);
+  const files = list.length - failed.length;
+  $('ep-state').textContent = `${epRows.length} mapping${epRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
+  $('ep-state').className = 'state' + (epRows.length ? ' ok' : '');
+  note([
+    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    noMapping ? `${noMapping} file${noMapping === 1 ? ' has' : 's have'} no Spring or JAX-RS mapping.` : '',
+    failed.length ? `Not read: ${failed.join('; ')}` : '',
+  ].filter(Boolean).join(' '), failed.length > 0);
+}
+
+function drawEndpointTable(scan) {
+  const cloud = Loc.isCloud(scan.cfg);
+  $('ep-table').querySelector('tbody').innerHTML = epRows.map((r, i) => `
+    <tr>
+      <td>${esc(r.methods) || '<span class="none">—</span>'}</td>
+      <td><code>${esc(r.path) || '—'}</code></td>
+      <td>${esc(r.cls)}.<b>${esc(r.method)}</b>()</td>
+      <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
+      <td><button type="button" class="ep-trace" data-row="${i}" title="Fill in the eComm tab with this Endpoint and path">Trace</button></td>
+    </tr>`).join('');
+  $('ep-table').hidden = !epRows.length;
+  $('ep-copy').hidden = !epRows.length;
+}
+
+// Trace: the eComm tab's Endpoint box and API filled in from a row, ready to pull.
+$('ep-table').addEventListener('click', e => {
+  const b = e.target.closest('.ep-trace');
+  if (!b || !repoScan) return;
+  const r = epRows[Number(b.dataset.row)];
+  const box = parts.find(p => p.key === 'endpoint');
+  const segs = r.file.split('/');
+  const name = segs.pop().replace(/\.java$/i, '');
+  box.$('project').value = repoScan.project;
+  box.$('repo').value = repoScan.repo;
+  box.$('path').value = segs.join('/');
+  box.files[0].name.value = name;
+  box.files[0].ext.value = '.java';
+  box.files[0].extSelect.value = '.java';
+  box.files[0].ext.hidden = true;
+  box.refresh();
+  $('api').value = r.path;
+  store.set('api', r.path);
+  showTab('api');
+  $('files-section').open = true;
+  setStatus(`Endpoint ${r.cls}.${r.method}() and path ${r.path} filled in. Add the other files if needed, then Pull from Bitbucket.`);
+});
+
+$('ep-copy').addEventListener('click', async () => {
+  const text = [['HTTP', 'Path', 'Class', 'Method', 'File', 'Line'], ...epRows.map(r => [r.methods, r.path, r.cls, r.method, r.file, r.line])]
+    .map(cols => cols.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setRepoStatus(`${epRows.length} mappings copied (tab-separated, pastes into Excel).`);
+  } catch {
+    setRepoStatus('Clipboard not available in this browser.', true);
+  }
 });
 
 // The folders as a tree: { dirs: Map(name -> node), files: [{ name, path }], count }.

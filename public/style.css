@@ -79,6 +79,12 @@ button, .buttons a { font: inherit; padding: 8px 14px; border-radius: 7px; borde
 #go, #repo-go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button:disabled { opacity: .6; cursor: wait; }
 #status.error, #repo-status.error { color: var(--err); }
+/* Repository tab: the Endpoints mapping list. */
+.ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
+#ep-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
+#ep-table td { vertical-align: top; }
+#ep-table .ep-trace { padding: 3px 10px; font-size: 12px; }
+#ep-note.error { color: var(--err); }
 /* Repository tab: the folder tree. */
 #repo-filter { width: 14rem; padding: 4px 10px; font-size: 13px; }
 .repo-tree { font: 13px ui-monospace, Consolas, monospace; }

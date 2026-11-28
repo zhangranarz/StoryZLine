@@ -82,6 +82,8 @@ Old `.xls` files aren't supported. In Excel, use *File > Save As > Excel Workboo
 
 To see how a repository is laid out: in the **Repository** tab pick the Project and Repository (from the Excel list, like the eComm boxes; the URL comes from Settings), optionally a **Path** to scan only one folder, and click **Pull from Bitbucket**. Every file under it is listed through Bitbucket's REST API (`/rest/api/1.0/projects/…/repos/…/files`, all pages; on Bitbucket Cloud the `src` listing of the default branch) and shown as a folder tree: each folder with how many files it holds, starting hidden (click to **Expand**, or **Expand all** / **Hide all**), each file a link to it in Bitbucket. **Filter file names** shows only the files whose name or path contains the text, with their folders opened. At most 50,000 files are listed; for a bigger repository, scan one folder at a time with Path.
 
+Below the tree, **Endpoints** lists the Path to Endpoint mappings of every `.java` file under a folder named `endpoint` (at any level; change the name in **Java files under folder** and click **Map endpoints**, remembered in the browser). Each file is pulled (six at a time, at most 300) and read like the Endpoint box (Spring `@RequestMapping`/`@GetMapping`/…, JAX-RS `@Path`/`@GET`/…, class and method paths joined): one row per mapping with HTTP, Path, `Class.method()` and the file, linked to that line in Bitbucket. Files without a mapping, and files that could not be read, are counted in a note. **Trace** fills in the eComm tab's Endpoint box and API with that row; **Copy** copies the list tab-separated, to paste into Excel.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

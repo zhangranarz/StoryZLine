@@ -1158,3 +1158,19 @@ test('Repository tab: the URL listing every file, and reading its pages (Server 
   assert.throws(() => L.parseFileList('<html>', first, false), /file listing/);
   assert.throws(() => L.parseFileList('{"errors":[]}', first, false), /file listing/);
 });
+
+test('Repository tab demo: the Path -> Endpoint mappings of the files under the endpoint folder', () => {
+  const dir = 'banking-api/src/main/java/com/endpoint/';
+  const map = f => analyse(sample(dir + f), '').endpoints.map(e => `${e.methods.join('|')} ${e.paths.join(',')} ${e.className}.${e.methodName}`);
+  assert.deepStrictEqual(map('AccountEndpoint.java'), [
+    'GET /accounts/{accountId} AccountEndpoint.getAccount',
+    'GET /accounts/{accountId}/balance AccountEndpoint.getBalance',
+    'PUT /accounts/{accountId}/nickname AccountEndpoint.renameAccount',
+  ]);
+  assert.deepStrictEqual(map('TransferEndpoint.java'), [
+    'POST /transfers TransferEndpoint.createTransfer',
+    'GET /transfers/{transferRef} TransferEndpoint.getTransfer',
+    'DELETE /transfers/{transferRef} TransferEndpoint.cancelTransfer',
+  ]);
+  assert.deepStrictEqual(map('EndpointHeaders.java'), []);  // shown as "no Spring or JAX-RS mapping"
+});
