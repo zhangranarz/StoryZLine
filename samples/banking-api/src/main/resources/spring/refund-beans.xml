@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo Spring beans for StoryZLine, in a file with no routes: invented, not a real application's. -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+
+    <!-- Used by refund-routes.xml as bean:refundLimitCheck. -->
+    <bean id="refundLimitCheck" class="com.base.processor.RefundLimitCheck"/>
+</beans>

@@ -1252,3 +1252,15 @@ test('XML directly under resources: routes inside <camelContext>, beans, and fil
   const logback = sample('banking-api/src/main/resources/logback.xml');
   assert.deepStrictEqual([Camel.parseRoutes(logback).length, Camel.parseBeans(logback).length], [0, 0]);
 });
+
+test('routeBeans: the beans a route uses by name, at any depth, once each', () => {
+  const [refund] = Camel.parseRoutes(sample('banking-api/src/main/resources/routes/refund-routes.xml'));
+  assert.deepStrictEqual(Camel.routeBeans(refund), ['refundLimitCheck', 'refundController']);
+  const validate = Camel.parseRoutes(sample('banking-api/src/main/resources/routes/payment-routes.xml')).find(r => r.id === 'payments.validate');
+  assert.deepStrictEqual(Camel.routeBeans(validate), ['paymentRequestCheck']);  // <process ref> inside <doTry>
+  const [r] = Camel.parseRoutes('<routes><route><from uri="direct:a"/><to url="bean:x?method=m"/><bean ref="y"/><bean beanType="a.B"/><to uri="class:a.C"/><to uri="ref:z"/><to uri="bean:x"/></route></routes>');
+  assert.deepStrictEqual(Camel.routeBeans(r), ['x', 'y', 'z']);  // class names need no lookup
+  // The bean is defined in a file with no routes, under resources.
+  const defs = Camel.parseBeans(sample('banking-api/src/main/resources/spring/refund-beans.xml'));
+  assert.deepStrictEqual(defs.map(b => `${b.id}=${b.cls}`), ['refundLimitCheck=com.base.processor.RefundLimitCheck']);
+});

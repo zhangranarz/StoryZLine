@@ -728,12 +728,20 @@ const rmIndexKey = (baseUrl, project, repo) => 'rm' + epIndexKey(baseUrl, projec
 function saveRmIndex(scan, folder, rows) {
   const data = {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
-    rows: rows.map(({ id, from, calls, line, file }) => ({ id, from, calls, line, file })),
+    rows: rows.map(({ id, from, calls, beans, line, file }) => ({ id, from, calls, beans, line, file })),
   };
   store.set(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
   return store.get(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';
 }
 const rmIndexes = baseUrl => savedIndexes('storyzline.' + rmIndexKey(baseUrl, '', '').slice(0, -1));
+
+// The Beans list, saved the same way: bean ids -> the XML file that defines them, for the Reference Files.
+const bmIndexKey = (baseUrl, project, repo) => 'bm' + epIndexKey(baseUrl, project, repo).slice(2);
+function saveBmIndex(scan, rows) {
+  const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(), rows: rows.map(({ id, cls, line, file }) => ({ id, cls, line, file })) };
+  store.set(bmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+}
+const bmIndexes = baseUrl => savedIndexes('storyzline.' + bmIndexKey(baseUrl, '', '').slice(0, -1));
 
 // Every saved index for a Bitbucket URL.
 function epIndexes(baseUrl) {
@@ -848,7 +856,7 @@ async function mapRoutes() {
       if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
       const routes = Camel.parseRoutes(res.content);
       if (!routes.length) noRoute++;
-      for (const r of routes) rmRows.push({ id: r.id, from: r.from, calls: Camel.routeCalls(r), line: r.line, file, browse: res.loc.browseUrl });
+      for (const r of routes) rmRows.push({ id: r.id, from: r.from, calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
       for (const b of Camel.parseBeans(res.content)) bmRows.push({ id: b.id, cls: b.cls, line: b.line, file, browse: res.loc.browseUrl });
     }
   };
@@ -862,6 +870,7 @@ async function mapRoutes() {
   for (const r of rmRows) r.dup = r.from && seen.get(r.from) > 1;
   drawRouteTable(scan);
   drawBeanTable(scan, list.length - failed.length);
+  saveBmIndex(scan, bmRows);
   const files = list.length - failed.length;
   const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
   $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
@@ -1090,7 +1099,7 @@ function setXmlRows(box, key, files) {
 function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows = []) {
   const ix = rmIndexes($('conn-url').value).find(x => x.project === project && x.repo === repo);
   const indexRows = ix ? ix.rows : [];
-  const old = indexRows.some(r => !Array.isArray(r.calls));
+  const old = indexRows.some(r => !Array.isArray(r.calls) || !Array.isArray(r.beans));
   if (old && !pulledRows.length) return { old: true, files: [], missing: [] };
   const all = [...pulledRows, ...indexRows];
   const byFrom = new Map();
@@ -1103,12 +1112,14 @@ function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows
   const seen = new Set();
   const queue = startRoutes.map(s => all.find(r => r.file === s.file && r.line === s.line) || s);
   const reached = [];
+  const visited = [];
   const missing = [];
   while (queue.length && seen.size < 1000) {
     const r = queue.shift();
     const key = `${r.file}:${r.line}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    visited.push(r);
     for (const name of r.calls || []) {
       const t = byFrom.get(name) || byId.get(name);
       if (!t) { if (!missing.includes(name)) missing.push(name); continue; }
@@ -1118,6 +1129,17 @@ function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows
   }
   const skip = new Set(endpointFiles);
   const byFile = new Map();
+  // The beans those routes use (bean:x, <bean ref>, <process ref>): the XML file defining each, from
+  // the Beans index. A bean without an XML definition (e.g. an annotated @Component) is skipped.
+  const bix = bmIndexes($('conn-url').value).find(x => x.project === project && x.repo === repo);
+  const pulledBeanFiles = new Set(pulledRows.map(r => r.file));
+  if (bix) {
+    for (const name of [...new Set(visited.flatMap(r => r.beans || []))]) {
+      const def = bix.rows.find(b => b.id === name);
+      if (!def || skip.has(def.file) || pulledBeanFiles.has(def.file)) continue;
+      byFile.set(def.file, [...new Set([...(byFile.get(def.file) || []), `bean ${name}`])]);
+    }
+  }
   for (const t of reached) if (!skip.has(t.file)) byFile.set(t.file, [...new Set([...(byFile.get(t.file) || []), t.id || t.from])]);
   const files = [...byFile.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([file, ids]) => ({ file, ids }));
   return { files, missing, old, noIndex: !ix };
@@ -1151,7 +1173,7 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   if (!pulled.some(r => r.key === 'route') || !endpoint) return null;
   const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, apiPath }).rows.map(r => r.endpoint.name))];
   if (!names.length) return null;
-  const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, calls: Camel.routeCalls(rt), line: rt.line, file: f.loc.path, key: f.key })));
+  const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, calls: Camel.routeCalls(rt), beans: Camel.routeBeans(rt), line: rt.line, file: f.loc.path, key: f.key })));
   const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
   const start = rows.filter(r => r.key === 'route' && rx.test(r.from || ''));
   if (!start.length) return null;
@@ -1162,7 +1184,7 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   if (!refs.files.length) {
     if (!refs.missing.length) return null;
     const hint = refs.noIndex ? ` Scan ${esc(project)}/${esc(repo)} in the <a href="#" data-tab="repo">Repository</a> tab (Routes) to find them.`
-      : refs.old ? ' Click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again (this Routes index has no route calls yet).' : '';
+      : refs.old ? ' Click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again (this Routes index has no route calls and beans yet).' : '';
     return { html: `Reference:${missing}${hint}`, bad: true };
   }
   addReferenceRows(refs.files);
@@ -1171,7 +1193,7 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   results.push(...added);
   const failed = added.filter(a => a.error).length;
   return {
-    html: `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} added from the Routes index and pulled, the route files that the routes call: ${list(refs.files)}.${failed ? ` ${failed} could not be pulled.` : ''}${missing}`,
+    html: `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} added from the Routes and Beans indexes and pulled, the route files that the routes call and the files defining the beans they use: ${list(refs.files)}.${failed ? ` ${failed} could not be pulled.` : ''}${missing}`,
     bad: failed > 0,
   };
 }
@@ -1191,10 +1213,10 @@ function applyRoutes(methodNames, project, repo, replace = true) {
   fillRouteBox(r.project, r.repo, r.files, refs.old ? null : refs.files);
   const fileList = files => files.map(f => `<code>${esc(f.file.split('/').pop())}</code> (${f.ids.map(esc).join(', ')})`).join(', ');
   const refLine = refs.old
-    ? 'Reference: this Routes index was made before route calls were recorded; click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again to fill the Reference Files too.'
+    ? 'Reference: this Routes index was made before route calls and beans were recorded; click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again to fill the Reference Files too.'
     : refs.files.length
-      ? `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} filled in, the route files these routes call: ${fileList(refs.files)}.`
-      : 'Reference: these routes call no route in another file; the Reference Files are cleared.';
+      ? `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} filled in, the route files these routes call and the files defining the beans they use: ${fileList(refs.files)}.`
+      : 'Reference: these routes call no route, and use no bean, defined in another file; the Reference Files are cleared.';
   const missing = refs.missing.length ? ` Not in the Routes index: ${refs.missing.map(n => `<code>${esc(n)}</code>`).join(', ')}.` : '';
   return `<div class="find-route">Route: ${r.files.length} Endpoint File${r.files.length === 1 ? '' : 's'} filled in the Route box (${esc(r.project)}/${esc(r.repo)}): ${fileList(r.files)}.` +
     `${r.elsewhere ? ` ${r.elsewhere} more route${r.elsewhere === 1 ? ' is' : 's are'} in other repositories.` : ''}</div>` +

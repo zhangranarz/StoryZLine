@@ -4,6 +4,7 @@
 
     <route id="refunds.submit">
         <from uri="direct:refunds_processSubmitApi"/>
+        <to uri="bean:refundLimitCheck"/>
         <to uri="bean:refundController?method=processSubmitApi"/>
     </route>
 </routes>

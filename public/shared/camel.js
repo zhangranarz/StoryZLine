@@ -210,7 +210,22 @@
     return out;
   }
 
-  const api = { parseXml, parseRoutes, followRoutes, internalName, beanCall, parseBeans, beanRef, routeCalls };
+  // The beans a route uses by name (bean:x, <bean ref="x">, <process ref="x">, ref:x), at any depth,
+  // each once, in order. Steps naming a class (class:a.b.C, beanType) are left out: no lookup needed.
+  function routeBeans(route) {
+    const out = [];
+    const walk = list => {
+      for (const s of list) {
+        const b = beanRef(s);
+        if (b && b.name && !out.includes(b.name)) out.push(b.name);
+        walk(s.children);
+      }
+    };
+    walk(route.steps || []);
+    return out;
+  }
+
+  const api = { parseXml, parseRoutes, followRoutes, internalName, beanCall, parseBeans, beanRef, routeCalls, routeBeans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZCamel = api;
 })();
