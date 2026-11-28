@@ -195,7 +195,22 @@
     return m[1].toLowerCase() === 'class' ? { cls: m[2], method } : { name: m[2], method };
   }
 
-  const api = { parseXml, parseRoutes, followRoutes, internalName, beanCall, parseBeans, beanRef };
+  // The other routes a route calls: the endpoint names of its direct:/seda:/vm: sends, at any depth
+  // (inside choice, doTry, …), each once, in order.
+  function routeCalls(route) {
+    const out = [];
+    const walk = list => {
+      for (const s of list) {
+        const name = SENDERS.has(s.kind) ? internalName(s.target) : null;
+        if (name && !out.includes(name)) out.push(name);
+        walk(s.children);
+      }
+    };
+    walk(route.steps || []);
+    return out;
+  }
+
+  const api = { parseXml, parseRoutes, followRoutes, internalName, beanCall, parseBeans, beanRef, routeCalls };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZCamel = api;
 })();

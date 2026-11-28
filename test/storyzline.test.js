@@ -1218,3 +1218,14 @@ test('Repository tab demo: the Route Id -> From URI mappings of the XML files un
     'refund-routes.xml:5 refunds.submit <- direct:refunds_processSubmitApi',
   ]);
 });
+
+test('routeCalls: the other routes a route calls, at any depth, once each', () => {
+  const routes = Camel.parseRoutes(sample('banking-api/src/main/resources/routes/payment-routes.xml'));
+  assert.deepStrictEqual(routes.map(r => `${r.id}: ${Camel.routeCalls(r).join(', ')}`), [
+    'payments.submit: payments.validate, payments.spl_processSubmitApi',  // the second one inside <choice><when>
+    'payments.cancel: ',
+    'payments.validate: ',
+  ]);
+  const [r] = Camel.parseRoutes('<routes><route id="a"><from uri="direct:a"/><to uri="direct:b"/><wireTap uri="seda:c?size=5"/><to uri="direct:b"/><to uri="bean:x"/><log message="direct:no"/></route></routes>');
+  assert.deepStrictEqual(Camel.routeCalls(r), ['b', 'c']);
+});

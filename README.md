@@ -90,6 +90,8 @@ The Endpoints list is also saved in the browser as that repository's **Endpoint 
 
 The Routes list is saved the same way, as the **Routes index**. When Find Endpoint finds the Endpoint method (e.g. `processSubmitApi`), it also looks for the routes whose From URI has `_processSubmitApi` as a whole name (the Route matching rule) and fills the **Route** box: its Project and Repository, and one **Endpoint File** row per file that has such a route (rows are added or removed to fit; **+ Endpoint File** and **×** work as for Reference File; the Reference Files are left as they are). Routes in the Endpoint's own repository come first; routes in other repositories are counted in the message. Pull with an API and an Endpoint File but an empty Route Endpoint File fills the Route box the same way first; during Pull, Endpoint Files you filled in yourself are never replaced.
 
+The Routes index also records which other routes each route calls (`<to uri="direct:…"/>`, `seda:`, `vm:`, `direct-vm:`, also in `wireTap`, `enrich`, … and inside `choice`/`doTry`). After filling the Endpoint Files, Find Endpoint follows those calls from the found routes through the Routes index of that repository (by `<from uri>`, else by route id, as the Route flow does), and on from every route it reaches. Each route file reached that is not already an Endpoint File becomes a **Reference File** row (rows added or removed to fit; cleared when the routes call no other file). Calls with no route in the index are named in the message. An index saved before this was added has no calls: click **Map routes** again.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

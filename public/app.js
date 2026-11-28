@@ -720,7 +720,7 @@ const rmIndexKey = (baseUrl, project, repo) => 'rm' + epIndexKey(baseUrl, projec
 function saveRmIndex(scan, folder, rows) {
   const data = {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
-    rows: rows.map(({ id, from, line, file }) => ({ id, from, line, file })),
+    rows: rows.map(({ id, from, calls, line, file }) => ({ id, from, calls, line, file })),
   };
   store.set(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
   return store.get(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';
@@ -831,7 +831,7 @@ async function mapRoutes() {
       if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
       const routes = Camel.parseRoutes(res.content);
       if (!routes.length) noRoute++;
-      for (const r of routes) rmRows.push({ id: r.id, from: r.from, line: r.line, file, browse: res.loc.browseUrl });
+      for (const r of routes) rmRows.push({ id: r.id, from: r.from, calls: Camel.routeCalls(r), line: r.line, file, browse: res.loc.browseUrl });
     }
   };
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
@@ -977,18 +977,25 @@ function routeFilesFor(methodNames, project, repo) {
   const byFile = new Map();
   for (const h of use) byFile.set(h.file, [...(byFile.get(h.file) || []), h.id || h.from]);
   const files = [...byFile.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([file, ids]) => ({ file, ids }));
-  return { project: use[0].project, repo: use[0].repo, files, elsewhere: hits.length - use.length };
+  return { project: use[0].project, repo: use[0].repo, files, routes: use, elsewhere: hits.length - use.length };
 }
 
-// The Route box with one Endpoint File row per file (rows added or removed to fit); its Reference
-// Files stay as they are.
-function fillRouteBox(project, repo, files) {
+// The Route box with one Endpoint File row per file (rows added or removed to fit); with refFiles,
+// one Reference File row per file the same way (else the Reference Files stay as they are).
+function fillRouteBox(project, repo, files, refFiles = null) {
   const box = parts.find(p => p.key === 'route');
-  let rows = box.files.filter(f => f.key === 'route');
-  while (rows.length < files.length) { box.addFile('route', true); rows = box.files.filter(f => f.key === 'route'); }
-  while (rows.length > files.length) { box.removeFile(rows[rows.length - 1], true); rows = box.files.filter(f => f.key === 'route'); }
   box.$('project').value = project;
   box.$('repo').value = repo;
+  setXmlRows(box, 'route', files);
+  if (refFiles) setXmlRows(box, 'routeRef', refFiles);
+  box.refresh();
+}
+
+function setXmlRows(box, key, files) {
+  let rows = box.files.filter(f => f.key === key);
+  while (rows.length < files.length) { box.addFile(key, true); rows = box.files.filter(f => f.key === key); }
+  while (rows.length > Math.max(1, files.length)) { box.removeFile(rows[rows.length - 1], true); rows = box.files.filter(f => f.key === key); }
+  if (!files.length) { rows[0].name.value = ''; return; }
   rows.forEach((f, i) => {
     const segs = files[i].file.split('/');
     f.name.value = segs.pop().replace(/\.xml$/i, '');
@@ -997,7 +1004,44 @@ function fillRouteBox(project, repo, files) {
     f.extSelect.value = '.xml';
     f.ext.hidden = true;
   });
-  box.refresh();
+}
+
+// The route files the found routes lead to: their direct:/seda:/vm: calls followed through the
+// Routes index of that repository (by <from uri>, else route id, as the Route flow does), and on
+// from the routes reached. Files already among the Endpoint Files are left out.
+// Returns { files: [{ file, ids }], missing: [names], old: true when the index has no calls yet }.
+function referenceFilesFor(startRoutes, project, repo, endpointFiles) {
+  const ix = rmIndexes($('conn-url').value).find(x => x.project === project && x.repo === repo);
+  if (!ix) return { files: [], missing: [] };
+  if (ix.rows.some(r => !Array.isArray(r.calls))) return { old: true, files: [], missing: [] };
+  const byFrom = new Map();
+  const byId = new Map();
+  for (const r of ix.rows) {
+    const n = Camel.internalName(r.from);
+    if (n && !byFrom.has(n)) byFrom.set(n, r);
+    if (r.id && !byId.has(r.id)) byId.set(r.id, r);
+  }
+  const seen = new Set();
+  const queue = startRoutes.map(s => ix.rows.find(r => r.file === s.file && r.line === s.line) || s);
+  const reached = [];
+  const missing = [];
+  while (queue.length && seen.size < 1000) {
+    const r = queue.shift();
+    const key = `${r.file}:${r.line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const name of r.calls || []) {
+      const t = byFrom.get(name) || byId.get(name);
+      if (!t) { if (!missing.includes(name)) missing.push(name); continue; }
+      reached.push(t);
+      queue.push(t);
+    }
+  }
+  const skip = new Set(endpointFiles);
+  const byFile = new Map();
+  for (const t of reached) if (!skip.has(t.file)) byFile.set(t.file, [...new Set([...(byFile.get(t.file) || []), t.id || t.from])]);
+  const files = [...byFile.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([file, ids]) => ({ file, ids }));
+  return { files, missing };
 }
 
 const routeBoxEmpty = () => parts.find(p => p.key === 'route').files.filter(f => f.key === 'route').every(f => !f.name.value.trim());
@@ -1010,10 +1054,19 @@ function applyRoutes(methodNames, project, repo, replace = true) {
   const names = [...new Set(methodNames)].map(n => `_${n}`).join(' or ');
   if (r.none === 'index') return '<div class="find-route">Route: no Routes index yet. Scan the repository in the <a href="#" data-tab="repo">Repository</a> tab to fill the Route box too.</div>';
   if (r.none) return `<div class="find-route">Route: no route in the Routes index has a From URI with <code>${esc(names)}</code>; the Route box is unchanged.</div>`;
-  fillRouteBox(r.project, r.repo, r.files);
-  const list = r.files.map(f => `<code>${esc(f.file.split('/').pop())}</code> (${f.ids.map(esc).join(', ')})`).join(', ');
-  return `<div class="find-route">Route: ${r.files.length} Endpoint File${r.files.length === 1 ? '' : 's'} filled in the Route box (${esc(r.project)}/${esc(r.repo)}): ${list}.` +
-    `${r.elsewhere ? ` ${r.elsewhere} more route${r.elsewhere === 1 ? ' is' : 's are'} in other repositories.` : ''}</div>`;
+  // The route files the found routes call (direct:/seda:/vm:): the Reference Files.
+  const refs = referenceFilesFor(r.routes, r.project, r.repo, r.files.map(f => f.file));
+  fillRouteBox(r.project, r.repo, r.files, refs.old ? null : refs.files);
+  const fileList = files => files.map(f => `<code>${esc(f.file.split('/').pop())}</code> (${f.ids.map(esc).join(', ')})`).join(', ');
+  const refLine = refs.old
+    ? 'Reference: this Routes index was made before route calls were recorded; click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again to fill the Reference Files too.'
+    : refs.files.length
+      ? `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} filled in, the route files these routes call: ${fileList(refs.files)}.`
+      : 'Reference: these routes call no route in another file; the Reference Files are cleared.';
+  const missing = refs.missing.length ? ` Not in the Routes index: ${refs.missing.map(n => `<code>${esc(n)}</code>`).join(', ')}.` : '';
+  return `<div class="find-route">Route: ${r.files.length} Endpoint File${r.files.length === 1 ? '' : 's'} filled in the Route box (${esc(r.project)}/${esc(r.repo)}): ${fileList(r.files)}.` +
+    `${r.elsewhere ? ` ${r.elsewhere} more route${r.elsewhere === 1 ? ' is' : 's are'} in other repositories.` : ''}</div>` +
+    `<div class="find-route">${refLine}${missing}</div>`;
 }
 
 // Searches, then: one Endpoint file -> fills the Endpoint box (true); several -> a list to pick from;
