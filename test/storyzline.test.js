@@ -502,6 +502,32 @@ test('mock Bitbucket serves the demo files through server.py', { skip: !python &
       ['payment-routes.xml', 'payment-spl-1.1.xml', 'payment-v-1.1.xml']);
     assert.ok(names.includes('refund-routes.xml'));
     assert.strictEqual((await get(folderListUrl({ ...where, folder: 'no/such/folder' }, { baseUrl: base.baseUrl }))).status, 404);
+
+    const { fileListUrl, parseFileList } = require('../public/shared/location');
+    const scan = async folder => {
+      let next = fileListUrl({ project: 'DEMO', repo: 'banking-api', ref: '', folder }, { baseUrl: base.baseUrl }).replace('limit=1000', 'limit=4');
+      const all = [];
+      let n = 0;
+      while (next) {
+        const reply = await get(next);
+        assert.strictEqual(reply.status, 200);
+        const page = parseFileList(reply.body, next, false, folder);
+        all.push(...page.files);
+        next = page.next;
+        n++;
+      }
+      return { all, pages: n };
+    };
+    const whole = await scan('');
+    const onDisk = [];
+    const walk = d => { for (const e of fs.readdirSync(path.join(SAMPLES, 'banking-api', d), { withFileTypes: true })) (e.isDirectory() ? walk : x => onDisk.push(x))(d ? d + '/' + e.name : e.name); };
+    walk('');
+    assert.deepStrictEqual(whole.all.slice().sort(), onDisk.sort());
+    assert.ok(whole.pages > 1, 'paged');
+    const routes = await scan('src/main/resources/routes');
+    assert.ok(routes.all.includes('src/main/resources/routes/base/base-routes.xml'));  // full paths, all levels
+    assert.ok(routes.all.every(f => f.startsWith('src/main/resources/routes/')));
+    assert.strictEqual((await get(fileListUrl({ project: 'DEMO', repo: 'banking-api', folder: 'nope' }, { baseUrl: base.baseUrl }))).status, 404);
   } finally {
     app.kill();
     mock.kill();
@@ -1113,4 +1139,22 @@ test('bean definitions and the beans route steps use', () => {
     const file = path.join(SAMPLES, 'banking-api', javaPathFor('src/main/resources/routes/base/base-routes.xml', b.cls));
     assert.ok(fs.existsSync(file), file);
   }
+});
+
+test('Repository tab: the URL listing every file, and reading its pages (Server and Cloud)', () => {
+  const L = require('../public/shared/location');
+  const server = { baseUrl: 'https://git.bank.com/' };
+  assert.strictEqual(L.fileListUrl({ project: 'ECOM', repo: 'pay-api', folder: '' }, server), 'https://git.bank.com/rest/api/1.0/projects/ECOM/repos/pay-api/files?limit=1000');
+  assert.strictEqual(L.fileListUrl({ project: 'ECOM', repo: 'pay-api', folder: '/app-src/src/' , ref: 'develop' }, server),
+    'https://git.bank.com/rest/api/1.0/projects/ECOM/repos/pay-api/files/app-src/src?limit=1000&at=develop');
+  assert.strictEqual(L.fileListUrl({ project: 'ws', repo: 'r', folder: 'src' }, { baseUrl: 'https://bitbucket.org' }),
+    'https://api.bitbucket.org/2.0/repositories/ws/r/src/HEAD/src/?max_depth=50&pagelen=100');
+  const first = 'https://git.bank.com/rest/api/1.0/projects/ECOM/repos/r/files/app-src?limit=2';
+  assert.deepStrictEqual(L.parseFileList(JSON.stringify({ values: ['a/B.java', 'pom.xml'], isLastPage: false, nextPageStart: 2 }), first, false, 'app-src'),
+    { files: ['app-src/a/B.java', 'app-src/pom.xml'], next: first + '&start=2' });
+  assert.deepStrictEqual(L.parseFileList(JSON.stringify({ values: ['x'], isLastPage: true }), first, false), { files: ['x'], next: null });
+  assert.deepStrictEqual(L.parseFileList(JSON.stringify({ next: 'https://api.bitbucket.org/n', values: [
+    { type: 'commit_directory', path: 'src' }, { type: 'commit_file', path: 'src/A.java' }] }), '', true), { files: ['src/A.java'], next: 'https://api.bitbucket.org/n' });
+  assert.throws(() => L.parseFileList('<html>', first, false), /file listing/);
+  assert.throws(() => L.parseFileList('{"errors":[]}', first, false), /file listing/);
 });

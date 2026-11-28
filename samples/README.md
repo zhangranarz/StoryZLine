@@ -8,6 +8,10 @@ Try StoryZLine without a real Bitbucket: a pretend Bitbucket serves the sample R
 2. In another: start StoryZLine as usual (`start.cmd`, or `python server.py --open`).
 3. **⚙ Settings**: click **Load** and choose `samples/demo-list.csv`, or type URL `http://127.0.0.1:5199`. Use any user ID and any password (the password `wrong` shows a failed login). Click **Log in**.
 
+## Try the Repository tab
+
+In **Repository**, pick Repository `banking-api` and click **Pull from Bitbucket**: its 14 files are shown as a folder tree (`src/main/java/com/...` and `src/main/resources/routes/...`). Type `processor` in the filter to see only the two Processor classes; put `src/main/resources` in Path to scan just that folder.
+
 ## Try it in the eComm tab
 
 Fill in the four boxes (Project `DEMO`, Repository `ecomm-services`):

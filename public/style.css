@@ -76,9 +76,27 @@ input { width: 100%; padding: 9px 11px; font: inherit; color: var(--text); backg
 input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 button, .buttons a { font: inherit; padding: 8px 14px; border-radius: 7px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; text-decoration: none; }
-#go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+#go, #repo-go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button:disabled { opacity: .6; cursor: wait; }
-#status.error { color: var(--err); }
+#status.error, #repo-status.error { color: var(--err); }
+/* Repository tab: the folder tree. */
+#repo-filter { width: 14rem; padding: 4px 10px; font-size: 13px; }
+.repo-tree { font: 13px ui-monospace, Consolas, monospace; }
+.repo-root { font-weight: 600; margin-bottom: 4px; }
+.repo-tree ul { margin: 0; padding-left: 20px; list-style: none; }
+.repo-tree > ul { padding-left: 4px; }
+.repo-tree li { margin: 1px 0; }
+.repo-dir > summary { cursor: pointer; list-style: none; padding: 1px 0; }
+.repo-dir > summary::-webkit-details-marker { display: none; }
+.repo-dir > summary::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); }
+.repo-dir[open] > summary::before { content: "▾"; }
+.repo-dir > summary:hover .repo-name { color: var(--accent); }
+.repo-dir > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.repo-name { font-weight: 600; }
+.repo-count { color: var(--muted); font: 11px system-ui, sans-serif; }
+.repo-file { padding-left: 1em; }
+.repo-file a { color: var(--text); text-decoration: none; }
+.repo-file a:hover { color: var(--accent); text-decoration: underline; }
 .meta-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .file-name { font-weight: 600; font-size: 17px; word-break: break-all; }
 .buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; }

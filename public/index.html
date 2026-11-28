@@ -11,6 +11,7 @@
     <h1>StoryZLine</h1>
     <div class="tabs" role="tablist" aria-label="StoryZLine">
       <button id="tab-api" class="tab" role="tab" type="button" aria-controls="panel-api" aria-selected="true">eComm</button>
+      <button id="tab-repo" class="tab" role="tab" type="button" aria-controls="panel-repo" aria-selected="false" tabindex="-1">Repository</button>
       <button id="tab-settings" class="tab" role="tab" type="button" aria-controls="panel-settings" aria-selected="false" tabindex="-1">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/>
@@ -63,6 +64,27 @@
         </div>
         <!-- one code pane per pulled file, built from #pane-template -->
         <div id="panes"></div>
+      </section>
+    </section>
+
+    <section id="panel-repo" class="panel" role="tabpanel" aria-labelledby="tab-repo" hidden>
+      <form id="repo-form" class="card">
+        <!-- URL / Project / Repository (and an optional Path to scan only part of it), built from #part-template -->
+        <div id="repo-box"></div>
+        <div class="actions">
+          <button id="repo-go" type="submit">Pull from Bitbucket</button>
+          <span id="repo-status" role="status"></span>
+        </div>
+      </form>
+      <section id="repo-result" class="card" hidden>
+        <div class="card-title rf-title">Folders <span id="repo-state" class="state"></span>
+          <span class="rf-all">
+            <input id="repo-filter" type="search" placeholder="Filter file names" aria-label="Filter file names" autocomplete="off">
+            <button id="repo-expand" type="button">Expand all</button>
+            <button id="repo-hide" type="button">Hide all</button>
+          </span>
+        </div>
+        <div id="repo-tree" class="repo-tree"></div>
       </section>
     </section>
 

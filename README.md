@@ -78,6 +78,10 @@ One row per repository. An empty **Bitbucket URL** or **Project key** cell means
 
 Old `.xls` files aren't supported. In Excel, use *File > Save As > Excel Workbook (.xlsx)* or CSV.
 
+## Repository tab
+
+To see how a repository is laid out: in the **Repository** tab pick the Project and Repository (from the Excel list, like the eComm boxes; the URL comes from Settings), optionally a **Path** to scan only one folder, and click **Pull from Bitbucket**. Every file under it is listed through Bitbucket's REST API (`/rest/api/1.0/projects/…/repos/…/files`, all pages; on Bitbucket Cloud the `src` listing of the default branch) and shown as a folder tree: each folder with how many files it holds, starting hidden (click to **Expand**, or **Expand all** / **Hide all**), each file a link to it in Bitbucket. **Filter file names** shows only the files whose name or path contains the text, with their folders opened. At most 50,000 files are listed; for a bigger repository, scan one folder at a time with Path.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

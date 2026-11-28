@@ -138,6 +138,45 @@
     return [...(i >= 0 ? segs.slice(0, i) : segs), 'processing', 'impl'].join('/');
   }
 
+  // The REST URL listing every file under a folder (all levels), first page. where: { project, repo, ref, folder }.
+  // Bitbucket Server: /files (paths relative to the folder); Cloud: /src with max_depth (full paths).
+  function fileListUrl(where, cfg) {
+    checkBaseUrl(cfg);
+    const p = encodeURIComponent(where.project);
+    const r = encodeURIComponent(where.repo);
+    const folder = encodePath(String(where.folder || ''));
+    if (isCloud(cfg)) {
+      const ref = encodeURIComponent(where.ref || 'HEAD');
+      return `https://api.bitbucket.org/2.0/repositories/${p}/${r}/src/${ref}/${folder ? folder + '/' : ''}?max_depth=50&pagelen=100`;
+    }
+    const at = where.ref ? `&at=${encodeURIComponent(where.ref)}` : '';
+    return `${cfg.baseUrl.replace(/\/+$/, '')}/rest/api/1.0/projects/${p}/repos/${r}/files${folder ? '/' + folder : ''}?limit=1000${at}`;
+  }
+
+  // Reads one page of a file listing: { files: [paths from the repository root], next: next page's URL or null }.
+  function parseFileList(body, url, cloud, folder = '') {
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new LocationError('Bitbucket did not return a file listing.');
+    }
+    if (cloud) {
+      const values = Array.isArray(data.values) ? data.values : [];
+      return { files: values.filter(v => v.type === 'commit_file').map(v => String(v.path)), next: data.next || null };
+    }
+    if (!Array.isArray(data.values)) throw new LocationError('Bitbucket did not return a file listing.');
+    const prefix = String(folder || '').replace(/^\/+|\/+$/g, '');
+    const files = data.values.map(v => (prefix ? `${prefix}/${v}` : String(v)));
+    let next = null;
+    if (data.isLastPage === false && data.nextPageStart != null) {
+      const u = new URL(url);
+      u.searchParams.set('start', data.nextPageStart);
+      next = u.toString();
+    }
+    return { files, next };
+  }
+
   // The Java file of a class named in an XML file (e.g. a Spring <bean class>), in the same module:
   // the XML's folders before src/main (or before resources), then src/main/java and the package.
   //   spl-src/src/main/resources/AA.xml + com.base.procssor.ValidateSubmitProcessor
@@ -233,7 +272,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, fileListUrl, parseFileList,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;

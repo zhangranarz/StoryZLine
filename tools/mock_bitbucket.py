@@ -20,6 +20,7 @@ SAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 PROJECT = "DEMO"
 RAW = re.compile(r"^/rest/api/1\.0/projects/([^/]+)/repos/([^/]+)/raw/(.+)$")
 BROWSE = re.compile(r"^/rest/api/1\.0/projects/([^/]+)/repos/([^/]+)/browse(?:/(.*))?$")
+FILES = re.compile(r"^/rest/api/1\.0/projects/([^/]+)/repos/([^/]+)/files(?:/(.*))?$")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -58,6 +59,9 @@ class Handler(BaseHTTPRequestHandler):
         m = BROWSE.match(path)
         if m:
             return self.list_folder(m, urllib.parse.parse_qs(split.query))
+        m = FILES.match(path)
+        if m:
+            return self.list_files(m, urllib.parse.parse_qs(split.query))
         m = RAW.match(path)
         if not m:
             return self.send(404, "Not found")
@@ -85,6 +89,24 @@ class Handler(BaseHTTPRequestHandler):
         if not page["isLastPage"]:
             page["nextPageStart"] = start + limit
         self.send(200, json.dumps({"path": {"toString": folder}, "children": page}), "application/json")
+
+    def list_files(self, m, query):
+        """Every file under a folder (all levels), paths relative to it, as Bitbucket Server's files REST API pages them."""
+        project, repo = urllib.parse.unquote(m.group(1)), urllib.parse.unquote(m.group(2))
+        folder = urllib.parse.unquote(m.group(3) or "").strip("/")
+        root = os.path.join(SAMPLES, repo)
+        d = os.path.normpath(os.path.join(root, folder))
+        if project != PROJECT or not (d == root or d.startswith(root + os.sep)) or not os.path.isdir(d):
+            return self.send(404, json.dumps({"errors": [{"message": "Folder not found: %s" % folder}]}), "application/json")
+        limit = max(1, min(1000, int((query.get("limit") or ["25"])[0])))
+        start = max(0, int((query.get("start") or ["0"])[0]))
+        paths = sorted(os.path.relpath(os.path.join(dirpath, f), d).replace(os.sep, "/")
+                       for dirpath, _, files in os.walk(d) for f in files)
+        values = paths[start:start + limit]
+        page = {"size": len(values), "limit": limit, "start": start, "isLastPage": start + limit >= len(paths), "values": values}
+        if not page["isLastPage"]:
+            page["nextPageStart"] = start + limit
+        self.send(200, json.dumps(page), "application/json")
 
 
 def main():

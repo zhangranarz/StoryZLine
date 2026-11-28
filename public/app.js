@@ -21,7 +21,7 @@ for (const [k, id] of Object.entries(CONN_FIELDS)) $(id).value = store.get(k);
 
 // ---- Tabs: "eComm" (pull and match files) and "Settings" (Bitbucket login, Excel list) ----
 
-const TABS = ['api', 'settings'];
+const TABS = ['api', 'repo', 'settings'];
 
 function showTab(name, focusTab = false) {
   for (const t of TABS) {
@@ -37,7 +37,8 @@ for (const t of TABS) $('tab-' + t).addEventListener('click', () => showTab(t));
 // Arrow keys switch tabs, as in a native tab bar.
 $('tab-api').parentElement.addEventListener('keydown', e => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-  showTab($('tab-api').getAttribute('aria-selected') === 'true' ? 'settings' : 'api', true);
+  const now = TABS.findIndex(t => $('tab-' + t).getAttribute('aria-selected') === 'true');
+  showTab(TABS[(now + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length], true);
 });
 // Links such as "Open Settings" in the eComm tab.
 document.addEventListener('click', e => {
@@ -157,9 +158,10 @@ class Part {
     this.defs = files;
     this.repeatable = multi && files.some(f => f.repeat);
     this.addRows = {};
+    // No files (the Repository tab): just URL, Project, Repository and Path.
     this.el.querySelector('.parts').style.setProperty('--cols',
       'minmax(6rem, 1.4fr) minmax(6rem, .7fr) minmax(8.5rem, 1fr)' + (ownPath ? '' : ' minmax(8rem, 2fr)') +
-      (multi ? '' : ' minmax(7rem, 1.3fr) minmax(5.5rem, .7fr)'));
+      (multi || !files.length ? '' : ' minmax(7rem, 1.3fr) minmax(5.5rem, .7fr)'));
     if (ownPath) this.$('path').closest('label').remove();  // no Path for the whole box
     if (multi) this.el.append(this.$('msg'));
     this.files = [];
@@ -174,7 +176,7 @@ class Part {
         this.addRows[f.key] = add;
       }
     }
-    $('sections').append(this.el);
+    (opts.container || $('sections')).append(this.el);
 
     for (const k of LEVELS) {
       this.$(k + '-select').addEventListener('change', e => {
@@ -443,6 +445,8 @@ const parts = [
     { key: 'controller', title: 'Controller File', label: 'Controller', placeholder: 'CustomerPortfolioController' },
   ]),
   new Part('command', 'Command', [{ key: 'command', title: 'File', label: 'Command', placeholder: 'CustomerPortfolioCommand' }]),
+  // The Repository tab: which repository to scan (no files; Path is an optional folder).
+  new Part('repoScan', 'Repository', [], { container: $('repo-box') }),
 ];
 // A new box starts with the Endpoint's project and repository.
 const endpointSaved = store.json('part.endpoint') || {};
@@ -543,6 +547,139 @@ $('pick-clear').addEventListener('click', () => {
   $('conn-url').hidden = false;
   refreshAll();
   setPickStatus('List forgotten. Load another Excel file any time.');
+});
+
+// ---- Repository tab: list every file of a repository and show its folders ----
+
+const repoBox = parts.find(p => p.key === 'repoScan');
+repoBox.$('path').placeholder = 'optional: a folder, e.g. src/main';
+let repoScan = null;  // { project, repo, folder, files: [paths], cfg }
+const MAX_REPO_FILES = 50000;
+
+function setRepoStatus(text, isError = false) {
+  $('repo-status').textContent = text;
+  $('repo-status').className = isError ? 'error' : '';
+}
+
+$('repo-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const conn = connection();
+  if (!conn.baseUrl || !conn.user || !conn.password) {
+    setRepoStatus('');
+    showTab('settings');
+    setConnStatus(`Fill in the ${!conn.baseUrl ? 'Bitbucket URL' : !conn.user ? 'user ID' : 'password'} to pull from Bitbucket.`, true);
+    return;
+  }
+  const project = repoBox.$('project').value.trim();
+  const repo = repoBox.$('repo').value.trim();
+  const folder = repoBox.$('path').value.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!project || !repo) { setRepoStatus('Fill in Project and Repository.', true); return; }
+  const cfg = { ...conn, project, repo };
+  const where = `${project}/${repo}${folder ? '/' + folder : ''}`;
+  $('repo-go').disabled = true;
+  const files = [];
+  try {
+    let url = Loc.fileListUrl({ project, repo, ref: '', folder }, cfg);
+    while (url) {
+      setRepoStatus(`Scanning ${where}… ${files.length} files`);
+      const reply = await post('/api/get', { url, connection: conn });
+      const problem = Loc.responseProblem(reply, `Not found: ${where}. Check Project, Repository and Path.`);
+      if (problem) {
+        if (reply.status === 401) { loggedIn = false; updateState(); }
+        setRepoStatus(problem, true);
+        return;
+      }
+      const page = Loc.parseFileList(reply.body, url, Loc.isCloud(cfg), folder);
+      files.push(...page.files);
+      url = page.next;
+      if (files.length >= MAX_REPO_FILES) { url = null; break; }
+    }
+  } catch (err) {
+    setRepoStatus(err.message, true);
+    return;
+  } finally {
+    $('repo-go').disabled = false;
+  }
+  loggedIn = true;
+  updateState();
+  repoScan = { project, repo, folder, files, cfg, open: new Set() };
+  const capped = files.length >= MAX_REPO_FILES;
+  setRepoStatus(`Scanned ${where}: ${files.length} file${files.length === 1 ? '' : 's'}${capped ? ` (stopped at ${MAX_REPO_FILES}; scan a folder with Path)` : ''}.`, capped);
+  $('repo-result').hidden = false;
+  drawRepoTree();
+});
+
+// The folders as a tree: { dirs: Map(name -> node), files: [{ name, path }], count }.
+function repoTreeOf(paths, base) {
+  const root = { dirs: new Map(), files: [], count: 0 };
+  for (const p of paths) {
+    const rel = base && p.startsWith(base + '/') ? p.slice(base.length + 1) : p;
+    const segs = rel.split('/');
+    let node = root;
+    node.count++;
+    for (const s of segs.slice(0, -1)) {
+      if (!node.dirs.has(s)) node.dirs.set(s, { dirs: new Map(), files: [], count: 0 });
+      node = node.dirs.get(s);
+      node.count++;
+    }
+    node.files.push({ name: segs[segs.length - 1], path: p });
+  }
+  return root;
+}
+
+// Folders start hidden (as in Route flow); Expand all / Hide all, and a filter that shows only the
+// files whose name or path contains the text, with their folders expanded.
+function drawRepoTree() {
+  const scan = repoScan;
+  const text = $('repo-filter').value.trim().toLowerCase();
+  const shown = text ? scan.files.filter(p => p.toLowerCase().includes(text)) : scan.files;
+  const tree = repoTreeOf(shown, scan.folder);
+  const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  const link = path => {
+    try { return Loc.resolveLocation(path, scan.cfg).browseUrl; } catch { return ''; }
+  };
+  const draw = (node, prefix) => {
+    const dirs = [...node.dirs.entries()].sort((a, b) => byName(a[0], b[0])).map(([name, child]) => {
+      const key = prefix ? `${prefix}/${name}` : name;
+      const open = text || scan.open.has(key);
+      return `<li><details class="repo-dir" data-key="${esc(key)}"${open ? ' open' : ''}><summary><span class="repo-name">${esc(name)}/</span>` +
+        ` <span class="repo-count">${child.count} file${child.count === 1 ? '' : 's'}</span></summary><ul>${draw(child, key)}</ul></details></li>`;
+    });
+    const files = node.files.sort((a, b) => byName(a.name, b.name)).map(f => {
+      const href = link(f.path);
+      return `<li class="repo-file">${href ? `<a href="${esc(href)}" target="_blank" rel="noopener" title="${esc(f.path)}">${esc(f.name)}</a>` : esc(f.name)}</li>`;
+    });
+    return dirs.join('') + files.join('');
+  };
+  const top = `${scan.project}/${scan.repo}${scan.folder ? '/' + scan.folder : ''}`;
+  $('repo-tree').innerHTML = shown.length
+    ? `<div class="repo-root">${esc(top)}/</div><ul>${draw(tree, '')}</ul>`
+    : `<p class="note">${text ? `No file name or path contains “${esc(text)}”.` : 'No files in this folder.'}</p>`;
+  const folders = $('repo-tree').querySelectorAll('details.repo-dir').length;
+  $('repo-state').textContent = text
+    ? `${shown.length} of ${scan.files.length} files match`
+    : `${scan.files.length} file${scan.files.length === 1 ? '' : 's'}, ${folders} folder${folders === 1 ? '' : 's'}`;
+}
+
+// Folders opened by hand stay open when the tree is drawn again (e.g. after clearing the filter).
+$('repo-tree').addEventListener('toggle', e => {
+  const d = e.target;
+  if (!repoScan || !d.matches || !d.matches('details.repo-dir') || $('repo-filter').value.trim()) return;
+  if (d.open) repoScan.open.add(d.dataset.key); else repoScan.open.delete(d.dataset.key);
+}, true);
+for (const [id, open] of [['repo-expand', true], ['repo-hide', false]]) {
+  $(id).addEventListener('click', () => {
+    if (!repoScan) return;
+    for (const d of $('repo-tree').querySelectorAll('details.repo-dir')) {
+      d.open = open;
+      if (open) repoScan.open.add(d.dataset.key); else repoScan.open.delete(d.dataset.key);
+    }
+  });
+}
+let repoFilterTimer = null;
+$('repo-filter').addEventListener('input', () => {
+  clearTimeout(repoFilterTimer);
+  repoFilterTimer = setTimeout(() => { if (repoScan) drawRepoTree(); }, 150);
 });
 
 // ---- Pull the files and follow API path -> Endpoint -> API -> Controller ----
