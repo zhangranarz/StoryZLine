@@ -1009,20 +1009,24 @@ function setXmlRows(box, key, files) {
 // The route files the found routes lead to: their direct:/seda:/vm: calls followed through the
 // Routes index of that repository (by <from uri>, else route id, as the Route flow does), and on
 // from the routes reached. Files already among the Endpoint Files are left out.
-// Returns { files: [{ file, ids }], missing: [names], old: true when the index has no calls yet }.
-function referenceFilesFor(startRoutes, project, repo, endpointFiles) {
+// Returns { files: [{ file, ids }], missing: [names], old: true when the index has no calls yet,
+// noIndex: true when there is no Routes index for that repository }.
+// pulledRows: routes of files already pulled ({ id, from, calls, line, file }), looked up first.
+function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows = []) {
   const ix = rmIndexes($('conn-url').value).find(x => x.project === project && x.repo === repo);
-  if (!ix) return { files: [], missing: [] };
-  if (ix.rows.some(r => !Array.isArray(r.calls))) return { old: true, files: [], missing: [] };
+  const indexRows = ix ? ix.rows : [];
+  const old = indexRows.some(r => !Array.isArray(r.calls));
+  if (old && !pulledRows.length) return { old: true, files: [], missing: [] };
+  const all = [...pulledRows, ...indexRows];
   const byFrom = new Map();
   const byId = new Map();
-  for (const r of ix.rows) {
+  for (const r of all) {
     const n = Camel.internalName(r.from);
     if (n && !byFrom.has(n)) byFrom.set(n, r);
     if (r.id && !byId.has(r.id)) byId.set(r.id, r);
   }
   const seen = new Set();
-  const queue = startRoutes.map(s => ix.rows.find(r => r.file === s.file && r.line === s.line) || s);
+  const queue = startRoutes.map(s => all.find(r => r.file === s.file && r.line === s.line) || s);
   const reached = [];
   const missing = [];
   while (queue.length && seen.size < 1000) {
@@ -1041,7 +1045,60 @@ function referenceFilesFor(startRoutes, project, repo, endpointFiles) {
   const byFile = new Map();
   for (const t of reached) if (!skip.has(t.file)) byFile.set(t.file, [...new Set([...(byFile.get(t.file) || []), t.id || t.from])]);
   const files = [...byFile.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([file, ids]) => ({ file, ids }));
-  return { files, missing };
+  return { files, missing, old, noIndex: !ix };
+}
+
+// Adds Reference File rows for files not in the Route box yet (empty rows are used first).
+function addReferenceRows(files) {
+  const box = parts.find(p => p.key === 'route');
+  const pathOf = f => [f.path.value.trim().replace(/^\/+|\/+$/g, ''), f.name.value.trim() + (f.name.value.trim().toLowerCase().endsWith('.xml') ? '' : '.xml')].filter(Boolean).join('/');
+  const have = new Set(box.files.filter(f => f.key === 'routeRef' && f.name.value.trim()).map(pathOf));
+  for (const { file } of files) {
+    if (have.has(file)) continue;
+    let row = box.files.find(f => f.key === 'routeRef' && !f.name.value.trim());
+    if (!row) row = box.addFile('routeRef', true);
+    const segs = file.split('/');
+    row.name.value = segs.pop().replace(/\.xml$/i, '');
+    row.path.value = segs.join('/');
+    row.ext.value = '.xml';
+    row.extSelect.value = '.xml';
+    row.ext.hidden = true;
+    have.add(file);
+  }
+  box.refresh();
+}
+
+// During Pull: the route files the pulled Endpoint Files' routes call (for the API's Endpoint
+// methods), added as Reference Files and pulled into `results`. Returns { html, bad } or null.
+async function addCalledRouteFiles(results, apiPath, conn) {
+  const pulled = results.filter(r => (r.key === 'route' || r.key === 'routeRef') && r.content != null && r.loc);
+  const endpoint = results.find(r => r.key === 'endpoint' && r.content != null);
+  if (!pulled.some(r => r.key === 'route') || !endpoint) return null;
+  const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, apiPath }).rows.map(r => r.endpoint.name))];
+  if (!names.length) return null;
+  const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, calls: Camel.routeCalls(rt), line: rt.line, file: f.loc.path, key: f.key })));
+  const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
+  const start = rows.filter(r => r.key === 'route' && rx.test(r.from || ''));
+  if (!start.length) return null;
+  const { project, repo, ref } = pulled.find(r => r.key === 'route').loc;
+  const refs = referenceFilesFor(start, project, repo, pulled.map(f => f.loc.path), rows);
+  const list = files => files.map(f => `<code>${esc(f.file.split('/').pop())}</code> (${f.ids.map(esc).join(', ')})`).join(', ');
+  const missing = refs.missing.length ? ` Not found in the pulled files or the Routes index: ${refs.missing.map(n => `<code>${esc(n)}</code>`).join(', ')}.` : '';
+  if (!refs.files.length) {
+    if (!refs.missing.length) return null;
+    const hint = refs.noIndex ? ` Scan ${esc(project)}/${esc(repo)} in the <a href="#" data-tab="repo">Repository</a> tab (Routes) to find them.`
+      : refs.old ? ' Click Map routes in the <a href="#" data-tab="repo">Repository</a> tab again (this Routes index has no route calls yet).' : '';
+    return { html: `Reference:${missing}${hint}`, bad: true };
+  }
+  addReferenceRows(refs.files);
+  const cfg = { ...conn, project, repo, branch: ref };
+  const added = await Promise.all(refs.files.map(f => fetchFile({ key: 'routeRef', label: 'Reference Route', url: f.file }, cfg, conn)));
+  results.push(...added);
+  const failed = added.filter(a => a.error).length;
+  return {
+    html: `Reference: ${refs.files.length} Reference File${refs.files.length === 1 ? '' : 's'} added from the Routes index and pulled, the route files that the routes call: ${list(refs.files)}.${failed ? ` ${failed} could not be pulled.` : ''}${missing}`,
+    bad: failed > 0,
+  };
 }
 
 const routeBoxEmpty = () => parts.find(p => p.key === 'route').files.filter(f => f.key === 'route').every(f => !f.name.value.trim());
@@ -1217,6 +1274,16 @@ $('form').addEventListener('submit', async e => {
   try {
     const results = (await Promise.all(chosen.map(c => expand(c, c.part.cfg(conn))))).flat();
     const apiPath = $('api').value.trim();
+
+    // Reference Files from the pulled Endpoint Files: the routes of the API's Endpoint method(s)
+    // (from "…_method"), their direct:/seda:/vm: calls followed through the pulled files and the
+    // Routes index; each route file reached that is not pulled yet is added as a Reference File and pulled.
+    const refNote = await addCalledRouteFiles(results, apiPath, conn);
+    if (refNote) {
+      $('find-ep-result').innerHTML = refNote.html;
+      $('find-ep-result').className = 'find-result' + (refNote.bad ? ' bad' : '');
+      $('find-ep-result').hidden = false;
+    }
 
     // Second round: the Command classes named by the Controller methods' @CommandHandler, in the
     // Controller's project and repository, folder = Controller folder - last "api" + processing/impl.

@@ -92,6 +92,8 @@ The Routes list is saved the same way, as the **Routes index**. When Find Endpoi
 
 The Routes index also records which other routes each route calls (`<to uri="direct:…"/>`, `seda:`, `vm:`, `direct-vm:`, also in `wireTap`, `enrich`, … and inside `choice`/`doTry`). After filling the Endpoint Files, Find Endpoint follows those calls from the found routes through the Routes index of that repository (by `<from uri>`, else by route id, as the Route flow does), and on from every route it reaches. Each route file reached that is not already an Endpoint File becomes a **Reference File** row (rows added or removed to fit; cleared when the routes call no other file). Calls with no route in the index are named in the message. An index saved before this was added has no calls: click **Map routes** again.
 
+**Pull from Bitbucket** does the same with the files it has just pulled, however the Route box was filled in (by hand, with a pattern, or by Find Endpoint): it reads the routes of the API's Endpoint method(s) (`…_method`) in the pulled Endpoint Files, follows their `direct:`/`seda:`/`vm:` calls through the pulled files and the Routes index, and **adds** each route file reached that is not pulled yet as a Reference File (your Reference Files stay) and pulls it in the same run, so it is in the Route flow and the Route pane at once. Calls it cannot find are named, with a hint to scan the repository (Routes) in the Repository tab.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:
