@@ -1244,3 +1244,11 @@ test('Repository tab demo: bean id -> class -> Java file for the XML files under
     'traceFormatter com.shared.trace.TraceFormatter src/main/java/com/shared/trace/TraceFormatter.java missing',
   ]);
 });
+
+test('XML directly under resources: routes inside <camelContext>, beans, and files with neither', () => {
+  const ctx = sample('banking-api/src/main/resources/camel-context.xml');
+  assert.deepStrictEqual(Camel.parseRoutes(ctx).map(r => `${r.id} <- ${r.from} @${r.line}`), ['health.check <- direct:health.check @8']);
+  assert.deepStrictEqual(Camel.parseBeans(ctx).map(b => `${b.id}=${b.cls}`), ['healthProbe=com.base.service.HealthProbe']);
+  const logback = sample('banking-api/src/main/resources/logback.xml');
+  assert.deepStrictEqual([Camel.parseRoutes(logback).length, Camel.parseBeans(logback).length], [0, 0]);
+});

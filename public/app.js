@@ -623,10 +623,18 @@ $('ep-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.pre
 $('ep-go').addEventListener('click', () => mapEndpoints());
 
 // The .java files with a folder of that name (any level) in their path, e.g. .../com/bank/endpoint/AccountEndpoint.java.
+// Several names can be given, separated by commas.
 function endpointFiles(paths, folder) {
-  const name = folder.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
-  return paths.filter(p => /\.java$/i.test(p) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name));
+  return filesUnder(paths, folder, '.java');
 }
+
+// The files ending in ext with a folder of one of the names (comma-separated; any level) in their path.
+function filesUnder(paths, folders, ext) {
+  const names = new Set(folderNames(folders).map(n => n.toLowerCase()));
+  return paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => names.has(s.toLowerCase())));
+}
+const folderNames = text => String(text || '').split(/[,;]/).map(s => s.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
+const quoteNames = text => folderNames(text).map(n => `"${n}"`).join(' or ');
 
 async function mapEndpoints() {
   if (!repoScan) return;
@@ -644,7 +652,7 @@ async function mapEndpoints() {
   const note = (text, bad = false) => { $('ep-note').textContent = text; $('ep-note').className = 'note' + (bad ? ' error' : ''); $('ep-note').hidden = !text; };
   if (!list.length) {
     $('ep-state').textContent = '';
-    note(`No .java file is under a folder named "${folder}" here. Change the folder name and click Map endpoints.`);
+    note(`No .java file is under a folder named ${quoteNames(folder)} here. Change the folder name (several: separate with commas) and click Map endpoints.`);
     return;
   }
   note('');
@@ -786,22 +794,18 @@ $('ep-copy').addEventListener('click', async () => {
 
 let rmRows = [];
 let rmRun = 0;
-$('rm-folder').value = store.get('rmFolder') || 'routes';
+// The XML files under a "routes" or a "resources" folder (any level); the old default "routes" alone moves to that.
+const RM_FOLDERS = 'routes, resources';
+$('rm-folder').value = !store.get('rmFolder') || store.get('rmFolder') === 'routes' ? RM_FOLDERS : store.get('rmFolder');
 $('rm-folder').addEventListener('input', () => store.set('rmFolder', $('rm-folder').value.trim()));
 $('rm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapRoutes(); } });
 $('rm-go').addEventListener('click', () => mapRoutes());
-
-// The .xml files with a folder of that name (any level) in their path, e.g. .../resources/routes/base/base-routes.xml.
-function filesUnder(paths, folder, ext) {
-  const name = folder.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
-  return paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name));
-}
 
 async function mapRoutes() {
   if (!repoScan) return;
   const scan = repoScan;
   const run = ++rmRun;
-  const folder = $('rm-folder').value.trim() || 'routes';
+  const folder = $('rm-folder').value.trim() || RM_FOLDERS;
   const all = filesUnder(scan.files, folder, '.xml');
   const list = all.slice(0, EP_MAX_FILES);
   $('rm-result').hidden = false;
@@ -821,7 +825,7 @@ async function mapRoutes() {
   if (!list.length) {
     $('rm-state').textContent = '';
     $('bm-state').textContent = '';
-    note(`No .xml file is under a folder named "${folder}" here. Change the folder name and click Map routes.`);
+    note(`No .xml file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map routes.`);
     $('bm-note').textContent = 'No XML files to read: see Routes.';
     $('bm-note').className = 'note';
     $('bm-note').hidden = false;

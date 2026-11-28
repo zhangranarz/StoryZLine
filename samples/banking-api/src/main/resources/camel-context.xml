@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo Camel context for StoryZLine, directly under resources (not under routes): invented, not a real application's. -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+
+    <bean id="healthProbe" class="com.base.service.HealthProbe"/>
+
+    <camelContext id="banking" xmlns="http://camel.apache.org/schema/spring">
+        <route id="health.check">
+            <from uri="direct:health.check"/>
+            <to uri="bean:healthProbe?method=check"/>
+        </route>
+    </camelContext>
+</beans>
