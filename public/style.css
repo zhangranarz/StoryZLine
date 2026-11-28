@@ -91,10 +91,12 @@ button:disabled { opacity: .6; cursor: wait; }
 .find-result .find-use { padding: 3px 10px; font-size: 12px; }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
-#ep-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
+#ep-folder, #rm-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
 #ep-table td { vertical-align: top; }
 #ep-table .ep-trace { padding: 3px 10px; font-size: 12px; }
-#ep-note.error { color: var(--err); }
+#ep-note.error, #rm-note.error { color: var(--err); }
+#rm-table td { vertical-align: top; }
+.pill.dup { background: var(--hit); color: var(--text); }
 /* Repository tab: the folder tree. */
 #repo-filter { width: 14rem; padding: 4px 10px; font-size: 13px; }
 .repo-tree { font: 13px ui-monospace, Consolas, monospace; }

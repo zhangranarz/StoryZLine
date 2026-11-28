@@ -107,6 +107,23 @@
           </table>
         </div>
       </section>
+      <section id="rm-result" class="card" hidden>
+        <div class="card-title rf-title">Routes <span id="rm-state" class="state"></span>
+          <span class="rf-all">
+            <span class="ep-folder-label">XML files under folder</span>
+            <input id="rm-folder" aria-label="Folder name" placeholder="routes" autocomplete="off">
+            <button id="rm-go" type="button">Map routes</button>
+            <button id="rm-copy" type="button" hidden>Copy</button>
+          </span>
+        </div>
+        <p id="rm-note" class="note" hidden></p>
+        <div class="table-wrap">
+          <table id="rm-table" hidden>
+            <thead><tr><th>Route Id</th><th>From URI</th><th>File</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
     </section>
 
     <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>

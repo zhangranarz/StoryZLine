@@ -1197,3 +1197,24 @@ test('Find Endpoint: the API searched in the Endpoint index, like in an Endpoint
   assert.deepStrictEqual(found('/payments/submit'), []);
   assert.deepStrictEqual(searchIndex(undefined, '/x'), []);
 });
+
+test('Repository tab demo: the Route Id -> From URI mappings of the XML files under the routes folder', () => {
+  const dir = path.join(SAMPLES, 'banking-api', 'src/main/resources/routes');
+  const files = [];
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.xml')) files.push(p); } };
+  walk(dir);
+  const rows = files.sort().flatMap(f => Camel.parseRoutes(fs.readFileSync(f, 'utf8')).map(r => `${path.relative(dir, f).split(path.sep).join('/')}:${r.line} ${r.id} <- ${r.from}`));
+  assert.deepStrictEqual(rows, [
+    'base/base-routes.xml:6 audit.write <- seda:audit.write',
+    'base/base-routes.xml:13 base.mask <- direct:maskSensitiveFields',
+    'common/common-routes.xml:5 common.trace <- direct:common.trace',
+    'payment-routes.xml:5 payments.submit <- direct:payments.api_processSubmitApi',
+    'payment-routes.xml:20 payments.cancel <- direct:payments.api_processCancelApi',
+    'payment-routes.xml:25 payments.validate <- direct:payments.validate',
+    'payment-spl-1.1.xml:5 payments.spl.submit <- direct:payments.spl_processSubmitApi',
+    'payment-spl-1.1.xml:11 payments.spl.cancel <- direct:payments.spl_processCancelApi',
+    'payment-spl-1.1.xml:16 spl.audit <- direct:spl.audit',
+    'payment-v-1.1.xml:5 payments.v1.submit <- direct:payments.v1_processSubmitApi',
+    'refund-routes.xml:5 refunds.submit <- direct:refunds_processSubmitApi',
+  ]);
+});

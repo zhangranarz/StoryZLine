@@ -608,6 +608,7 @@ $('repo-form').addEventListener('submit', async e => {
   $('repo-result').hidden = false;
   drawRepoTree();
   mapEndpoints();
+  mapRoutes();
 });
 
 // ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
@@ -762,6 +763,101 @@ $('ep-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${epRows.length} mappings copied (tab-separated, pastes into Excel).`);
+  } catch {
+    setRepoStatus('Clipboard not available in this browser.', true);
+  }
+});
+
+// ---- Repository tab: the Route Id -> From URI mappings of the XML files under a "routes" folder ----
+
+let rmRows = [];
+let rmRun = 0;
+$('rm-folder').value = store.get('rmFolder') || 'routes';
+$('rm-folder').addEventListener('input', () => store.set('rmFolder', $('rm-folder').value.trim()));
+$('rm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapRoutes(); } });
+$('rm-go').addEventListener('click', () => mapRoutes());
+
+// The .xml files with a folder of that name (any level) in their path, e.g. .../resources/routes/base/base-routes.xml.
+function filesUnder(paths, folder, ext) {
+  const name = folder.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+  return paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name));
+}
+
+async function mapRoutes() {
+  if (!repoScan) return;
+  const scan = repoScan;
+  const run = ++rmRun;
+  const folder = $('rm-folder').value.trim() || 'routes';
+  const all = filesUnder(scan.files, folder, '.xml');
+  const list = all.slice(0, EP_MAX_FILES);
+  $('rm-result').hidden = false;
+  $('rm-copy').hidden = true;
+  $('rm-table').hidden = true;
+  $('rm-state').textContent = 'reading…';
+  $('rm-state').className = 'state';
+  rmRows = [];
+  const note = (text, bad = false) => { $('rm-note').textContent = text; $('rm-note').className = 'note' + (bad ? ' error' : ''); $('rm-note').hidden = !text; };
+  if (!list.length) {
+    $('rm-state').textContent = '';
+    note(`No .xml file is under a folder named "${folder}" here. Change the folder name and click Map routes.`);
+    return;
+  }
+  note('');
+  const conn = connection();
+  const failed = [];
+  let done = 0, noRoute = 0;
+  const queue = list.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const file = queue.shift();
+      const res = await fetchFile({ key: 'rm', label: 'Route', url: file }, scan.cfg, conn);
+      if (run !== rmRun) return;
+      done++;
+      $('rm-state').textContent = `reading ${done} of ${list.length} files…`;
+      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
+      const routes = Camel.parseRoutes(res.content);
+      if (!routes.length) noRoute++;
+      for (const r of routes) rmRows.push({ id: r.id, from: r.from, line: r.line, file, browse: res.loc.browseUrl });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  if (run !== rmRun) return;
+  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  rmRows.sort((a, b) => byText(a.file, b.file) || a.line - b.line);
+  // The same From URI in more than one route: Camel starts only one of them.
+  const seen = new Map();
+  for (const r of rmRows) if (r.from) seen.set(r.from, (seen.get(r.from) || 0) + 1);
+  for (const r of rmRows) r.dup = r.from && seen.get(r.from) > 1;
+  drawRouteTable(scan);
+  const files = list.length - failed.length;
+  const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
+  $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
+  $('rm-state').className = 'state' + (rmRows.length ? ' ok' : '');
+  note([
+    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    noRoute ? `${noRoute} file${noRoute === 1 ? ' has' : 's have'} no <route>.` : '',
+    dups ? `${dups} From URI${dups === 1 ? ' is' : 's are'} used by more than one route (marked).` : '',
+    failed.length ? `Not read: ${failed.join('; ')}` : '',
+  ].filter(Boolean).join(' '), failed.length > 0);
+}
+
+function drawRouteTable(scan) {
+  const cloud = Loc.isCloud(scan.cfg);
+  $('rm-table').querySelector('tbody').innerHTML = rmRows.map(r => `
+    <tr>
+      <td><code>${esc(r.id) || '<span class="none">(no id)</span>'}</code></td>
+      <td><code>${esc(r.from) || '<span class="none">(no from)</span>'}</code>${r.dup ? ' <span class="pill dup" title="Another route has the same From URI">duplicate</span>' : ''}</td>
+      <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
+    </tr>`).join('');
+  $('rm-table').hidden = !rmRows.length;
+  $('rm-copy').hidden = !rmRows.length;
+}
+
+$('rm-copy').addEventListener('click', async () => {
+  const text = [['Route Id', 'From URI', 'File', 'Line'], ...rmRows.map(r => [r.id, r.from, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setRepoStatus(`${rmRows.length} routes copied (tab-separated, pastes into Excel).`);
   } catch {
     setRepoStatus('Clipboard not available in this browser.', true);
   }
