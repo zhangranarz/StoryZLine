@@ -88,6 +88,8 @@ Next to it, **Routes** lists the Route Id to From URI mappings of every `.xml` f
 
 The Endpoints list is also saved in the browser as that repository's **Endpoint index** (per Bitbucket URL; the newest list replaces the older one, so rescan when the code changes). In the eComm tab, **Find Endpoint** next to the API searches every index of the current Bitbucket URL with the same rules as the Endpoint box (exact match first, then the longest end-of-path match; context path, `{var}` segments and a query string allowed for). One Endpoint file found: the Endpoint box is filled in. Several files: a list to pick from (**Use**). None, or no index yet: it says so, with a link to the Repository tab. **Pull from Bitbucket** with an API but an empty Endpoint File does the search first, and goes on only when it finds one file.
 
+The Routes list is saved the same way, as the **Routes index**. When Find Endpoint finds the Endpoint method (e.g. `processSubmitApi`), it also looks for the routes whose From URI has `_processSubmitApi` as a whole name (the Route matching rule) and fills the **Route** box: its Project and Repository, and one **Endpoint File** row per file that has such a route (rows are added or removed to fit; **+ Endpoint File** and **×** work as for Reference File; the Reference Files are left as they are). Routes in the Endpoint's own repository come first; routes in other repositories are counted in the message. Pull with an API and an Endpoint File but an empty Route Endpoint File fills the Route box the same way first; during Pull, Endpoint Files you filled in yourself are never replaced.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

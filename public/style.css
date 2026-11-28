@@ -89,6 +89,7 @@ button:disabled { opacity: .6; cursor: wait; }
 .find-result.bad { border-left-color: var(--err); }
 .find-result table { margin-top: 6px; }
 .find-result .find-use { padding: 3px 10px; font-size: 12px; }
+.find-route { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
 #ep-folder, #rm-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }

@@ -437,7 +437,7 @@ const parts = [
   // routes call (by <from uri> or route id), used to follow and check those references.
   // Each has its own Path: base routes often live in another folder.
   new Part('route', 'Route', [
-    { key: 'route', title: 'Endpoint File', label: 'Route', placeholder: 'portfolio-routes', extension: '.xml', pathPlaceholder: 'src/main/resources/routes' },
+    { key: 'route', title: 'Endpoint File', label: 'Route', placeholder: 'portfolio-routes', extension: '.xml', repeat: true, pathPlaceholder: 'src/main/resources/routes' },
     { key: 'routeRef', title: 'Reference File', label: 'Reference Route', placeholder: 'base-routes', extension: '.xml', repeat: true, pathPlaceholder: 'src/main/resources/routes/base' },
   ], { ownPath: true }),
   new Part('apictl', 'APIController', [
@@ -715,9 +715,23 @@ function saveEpIndex(scan, folder, rows) {
   return store.get(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';  // false when storage is unavailable
 }
 
+// The Routes list, saved the same way: Find Endpoint uses it to fill the Route box.
+const rmIndexKey = (baseUrl, project, repo) => 'rm' + epIndexKey(baseUrl, project, repo).slice(2);
+function saveRmIndex(scan, folder, rows) {
+  const data = {
+    project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
+    rows: rows.map(({ id, from, line, file }) => ({ id, from, line, file })),
+  };
+  store.set(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+  return store.get(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';
+}
+const rmIndexes = baseUrl => savedIndexes('storyzline.' + rmIndexKey(baseUrl, '', '').slice(0, -1));
+
 // Every saved index for a Bitbucket URL.
 function epIndexes(baseUrl) {
-  const prefix = 'storyzline.' + epIndexKey(baseUrl, '', '').slice(0, -1);
+  return savedIndexes('storyzline.' + epIndexKey(baseUrl, '', '').slice(0, -1));
+}
+function savedIndexes(prefix) {
   const out = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -833,7 +847,9 @@ async function mapRoutes() {
   const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
   $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
   $('rm-state').className = 'state' + (rmRows.length ? ' ok' : '');
+  const saved = saveRmIndex(scan, folder, rmRows);
   note([
+    saved ? 'Saved as the Routes index: Find Endpoint in the eComm tab fills the Route box from it.' : '',
     all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
     noRoute ? `${noRoute} file${noRoute === 1 ? ' has' : 's have'} no <route>.` : '',
     dups ? `${dups} From URI${dups === 1 ? ' is' : 's are'} used by more than one route (marked).` : '',
@@ -945,6 +961,61 @@ const ago = t => {
   return min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
 };
 
+// The route files of Endpoint methods, from the Routes indexes: the routes whose <from uri> has
+// _methodName as a whole name (as the Route matching does). The Endpoint's own repository first.
+// Returns { project, repo, files: [{ file, ids }], elsewhere } or { none: 'index' | 'match' }.
+function routeFilesFor(methodNames, project, repo) {
+  const indexes = rmIndexes($('conn-url').value);
+  if (!indexes.length) return { none: 'index' };
+  const names = [...new Set(methodNames.filter(Boolean))];
+  if (!names.length) return { none: 'match' };
+  const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
+  const hits = indexes.flatMap(ix => ix.rows.filter(r => rx.test(r.from || '')).map(r => ({ ...r, project: ix.project, repo: ix.repo })));
+  if (!hits.length) return { none: 'match' };
+  const same = hits.filter(h => h.project === project && h.repo === repo);
+  const use = same.length ? same : hits.filter(h => h.project === hits[0].project && h.repo === hits[0].repo);
+  const byFile = new Map();
+  for (const h of use) byFile.set(h.file, [...(byFile.get(h.file) || []), h.id || h.from]);
+  const files = [...byFile.entries()].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).map(([file, ids]) => ({ file, ids }));
+  return { project: use[0].project, repo: use[0].repo, files, elsewhere: hits.length - use.length };
+}
+
+// The Route box with one Endpoint File row per file (rows added or removed to fit); its Reference
+// Files stay as they are.
+function fillRouteBox(project, repo, files) {
+  const box = parts.find(p => p.key === 'route');
+  let rows = box.files.filter(f => f.key === 'route');
+  while (rows.length < files.length) { box.addFile('route', true); rows = box.files.filter(f => f.key === 'route'); }
+  while (rows.length > files.length) { box.removeFile(rows[rows.length - 1], true); rows = box.files.filter(f => f.key === 'route'); }
+  box.$('project').value = project;
+  box.$('repo').value = repo;
+  rows.forEach((f, i) => {
+    const segs = files[i].file.split('/');
+    f.name.value = segs.pop().replace(/\.xml$/i, '');
+    f.path.value = segs.join('/');
+    f.ext.value = '.xml';
+    f.extSelect.value = '.xml';
+    f.ext.hidden = true;
+  });
+  box.refresh();
+}
+
+const routeBoxEmpty = () => parts.find(p => p.key === 'route').files.filter(f => f.key === 'route').every(f => !f.name.value.trim());
+
+// After an Endpoint is found: its route files into the Route box, and a line saying what happened.
+// replace: false keeps Endpoint Files the user has filled in.
+function applyRoutes(methodNames, project, repo, replace = true) {
+  if (!replace && !routeBoxEmpty()) return '';
+  const r = routeFilesFor(methodNames, project, repo);
+  const names = [...new Set(methodNames)].map(n => `_${n}`).join(' or ');
+  if (r.none === 'index') return '<div class="find-route">Route: no Routes index yet. Scan the repository in the <a href="#" data-tab="repo">Repository</a> tab to fill the Route box too.</div>';
+  if (r.none) return `<div class="find-route">Route: no route in the Routes index has a From URI with <code>${esc(names)}</code>; the Route box is unchanged.</div>`;
+  fillRouteBox(r.project, r.repo, r.files);
+  const list = r.files.map(f => `<code>${esc(f.file.split('/').pop())}</code> (${f.ids.map(esc).join(', ')})`).join(', ');
+  return `<div class="find-route">Route: ${r.files.length} Endpoint File${r.files.length === 1 ? '' : 's'} filled in the Route box (${esc(r.project)}/${esc(r.repo)}): ${list}.` +
+    `${r.elsewhere ? ` ${r.elsewhere} more route${r.elsewhere === 1 ? ' is' : 's are'} in other repositories.` : ''}</div>`;
+}
+
 // Searches, then: one Endpoint file -> fills the Endpoint box (true); several -> a list to pick from;
 // none, or no index -> says so. auto: called by Pull with an empty Endpoint File.
 function findEndpoint(auto = false) {
@@ -972,8 +1043,9 @@ function findEndpoint(auto = false) {
     fillEndpointBox(m.project, m.repo, m.file);
     const verbs = [...new Set(best.map(x => x.methods).filter(Boolean))].join(', ');
     const methods = [...new Set(best.map(x => `${x.cls}.${x.method}()`))].map(esc).join(', ');
+    const routes = applyRoutes(best.map(x => x.method), m.project, m.repo, !auto);
     show(`Found <code>${esc(m.path)}</code>${verbs ? ` (${esc(verbs)})` : ''}: <b>${methods}</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>` +
-      ` (${m.match === 'exact' ? 'exact match' : 'matches end of API'}). The Endpoint box is filled in${auto ? '' : '; Pull from Bitbucket when ready'}.`);
+      ` (${m.match === 'exact' ? 'exact match' : 'matches end of API'}). The Endpoint box is filled in${auto ? '' : '; Pull from Bitbucket when ready'}.${routes}`);
     return true;
   }
   show(`<div>${findMatches.length} mappings match <code>${esc(api)}</code> in ${files.length} files. Pick the Endpoint:</div>` +
@@ -991,7 +1063,8 @@ $('find-ep-result').addEventListener('click', e => {
   if (!b) return;
   const m = findMatches[Number(b.dataset.i)];
   fillEndpointBox(m.project, m.repo, m.file);
-  $('find-ep-result').innerHTML = `Using <b>${esc(m.cls)}.${esc(m.method)}()</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>. The Endpoint box is filled in; Pull from Bitbucket when ready.`;
+  const routes = applyRoutes([m.method], m.project, m.repo);
+  $('find-ep-result').innerHTML = `Using <b>${esc(m.cls)}.${esc(m.method)}()</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>. The Endpoint box is filled in; Pull from Bitbucket when ready.${routes}`;
   $('find-ep-result').className = 'find-result';
   $('files-section').open = true;
 });
@@ -1034,6 +1107,14 @@ $('form').addEventListener('submit', async e => {
     if (!findEndpoint(true)) {
       setStatus('No Endpoint File: see the Endpoint search under API.', true);
       return;
+    }
+  } else if ($('api').value.trim() && routeBoxEmpty()) {
+    // An Endpoint File but no Route Endpoint File: the API's Endpoint method(s) from the index, then their routes.
+    const hits = epIndexes($('conn-url').value).flatMap(ix => Java.searchIndex(ix.rows, $('api').value).map(m => ({ ...m, project: ix.project, repo: ix.repo })));
+    const best = hits.filter(m => m.match === (hits.find(h => h.match === 'exact') ? 'exact' : 'suffix'));
+    if (best.length) {
+      const routes = applyRoutes(best.map(m => m.method), best[0].project, best[0].repo);
+      if (routes) { $('find-ep-result').innerHTML = routes; $('find-ep-result').className = 'find-result'; $('find-ep-result').hidden = false; }
     }
   }
   const chosen = parts.flatMap(p => p.fileUrls()).filter(c => c.part.key !== 'repoScan');
