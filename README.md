@@ -84,6 +84,8 @@ To see how a repository is laid out: in the **Repository** tab pick the Project 
 
 Below the tree, **Endpoints** lists the Path to Endpoint mappings of every `.java` file under a folder named `endpoint` (at any level; change the name in **Java files under folder** and click **Map endpoints**, remembered in the browser). Each file is pulled (six at a time, at most 300) and read like the Endpoint box (Spring `@RequestMapping`/`@GetMapping`/…, JAX-RS `@Path`/`@GET`/…, class and method paths joined): one row per mapping with HTTP, Path, `Class.method()` and the file, linked to that line in Bitbucket. Files without a mapping, and files that could not be read, are counted in a note. **Trace** fills in the eComm tab's Endpoint box and API with that row; **Copy** copies the list tab-separated, to paste into Excel.
 
+The Endpoints list is also saved in the browser as that repository's **Endpoint index** (per Bitbucket URL; the newest list replaces the older one, so rescan when the code changes). In the eComm tab, **Find Endpoint** next to the API searches every index of the current Bitbucket URL with the same rules as the Endpoint box (exact match first, then the longest end-of-path match; context path, `{var}` segments and a query string allowed for). One Endpoint file found: the Endpoint box is filled in. Several files: a list to pick from (**Use**). None, or no index yet: it says so, with a link to the Repository tab. **Pull from Bitbucket** with an API but an empty Endpoint File does the search first, and goes on only when it finds one file.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

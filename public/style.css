@@ -79,6 +79,16 @@ button, .buttons a { font: inherit; padding: 8px 14px; border-radius: 7px; borde
 #go, #repo-go { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
 button:disabled { opacity: .6; cursor: wait; }
 #status.error, #repo-status.error { color: var(--err); }
+/* eComm tab: the API with Find Endpoint, and what the search found. */
+.api-field { margin-bottom: 12px; }
+.api-field > label { margin-bottom: 4px; }
+.api-row { display: flex; gap: 8px; }
+.api-row input { flex: 1; min-width: 0; }
+.api-row button { white-space: nowrap; }
+.find-result { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--ok); border-radius: 7px; font-size: 13px; background: var(--bg); }
+.find-result.bad { border-left-color: var(--err); }
+.find-result table { margin-top: 6px; }
+.find-result .find-use { padding: 3px 10px; font-size: 12px; }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
 #ep-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }

@@ -676,7 +676,9 @@ async function mapEndpoints() {
   const files = list.length - failed.length;
   $('ep-state').textContent = `${epRows.length} mapping${epRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
   $('ep-state').className = 'state' + (epRows.length ? ' ok' : '');
+  const saved = saveEpIndex(scan, folder, epRows);
   note([
+    saved ? 'Saved as the Endpoint index: Find Endpoint in the eComm tab searches it.' : '',
     all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
     noMapping ? `${noMapping} file${noMapping === 1 ? ' has' : 's have'} no Spring or JAX-RS mapping.` : '',
     failed.length ? `Not read: ${failed.join('; ')}` : '',
@@ -697,22 +699,56 @@ function drawEndpointTable(scan) {
   $('ep-copy').hidden = !epRows.length;
 }
 
-// Trace: the eComm tab's Endpoint box and API filled in from a row, ready to pull.
-$('ep-table').addEventListener('click', e => {
-  const b = e.target.closest('.ep-trace');
-  if (!b || !repoScan) return;
-  const r = epRows[Number(b.dataset.row)];
+// ---- The Endpoint index: the Endpoints list, remembered in this browser per Bitbucket URL and
+// repository, so Find Endpoint (eComm tab) can look up an API without scanning again ----
+
+const EP_INDEX = 'epIndex:';
+const epIndexKey = (baseUrl, project, repo) => `${EP_INDEX}${baseUrl.trim().replace(/\/+$/, '').toLowerCase()}|${project}/${repo}`;
+
+function saveEpIndex(scan, folder, rows) {
+  const data = {
+    project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
+    rows: rows.map(({ methods, path, cls, method, line, file }) => ({ methods, path, cls, method, line, file })),
+  };
+  store.set(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+  return store.get(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';  // false when storage is unavailable
+}
+
+// Every saved index for a Bitbucket URL.
+function epIndexes(baseUrl) {
+  const prefix = 'storyzline.' + epIndexKey(baseUrl, '', '').slice(0, -1);
+  const out = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(prefix)) continue;
+      try { out.push(JSON.parse(localStorage.getItem(k))); } catch { /* skip a damaged entry */ }
+    }
+  } catch { /* storage unavailable */ }
+  return out.filter(x => x && Array.isArray(x.rows));
+}
+
+// The eComm tab's Endpoint box filled in with a file of a repository.
+function fillEndpointBox(project, repo, file) {
   const box = parts.find(p => p.key === 'endpoint');
-  const segs = r.file.split('/');
+  const segs = file.split('/');
   const name = segs.pop().replace(/\.java$/i, '');
-  box.$('project').value = repoScan.project;
-  box.$('repo').value = repoScan.repo;
+  box.$('project').value = project;
+  box.$('repo').value = repo;
   box.$('path').value = segs.join('/');
   box.files[0].name.value = name;
   box.files[0].ext.value = '.java';
   box.files[0].extSelect.value = '.java';
   box.files[0].ext.hidden = true;
   box.refresh();
+}
+
+// Trace: the eComm tab's Endpoint box and API filled in from a row, ready to pull.
+$('ep-table').addEventListener('click', e => {
+  const b = e.target.closest('.ep-trace');
+  if (!b || !repoScan) return;
+  const r = epRows[Number(b.dataset.row)];
+  fillEndpointBox(repoScan.project, repoScan.repo, r.file);
   $('api').value = r.path;
   store.set('api', r.path);
   showTab('api');
@@ -804,6 +840,68 @@ $('repo-filter').addEventListener('input', () => {
   repoFilterTimer = setTimeout(() => { if (repoScan) drawRepoTree(); }, 150);
 });
 
+// ---- Find Endpoint (eComm tab): the API looked up in the Endpoint indexes of this Bitbucket URL ----
+
+let findMatches = [];
+
+const ago = t => {
+  const min = Math.round((Date.now() - t) / 60000);
+  return min < 1 ? 'just now' : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`;
+};
+
+// Searches, then: one Endpoint file -> fills the Endpoint box (true); several -> a list to pick from;
+// none, or no index -> says so. auto: called by Pull with an empty Endpoint File.
+function findEndpoint(auto = false) {
+  const out = $('find-ep-result');
+  const show = (html, bad = false) => { out.innerHTML = html; out.className = 'find-result' + (bad ? ' bad' : ''); out.hidden = false; };
+  const api = $('api').value.trim();
+  if (!api) { show('Type the API first.', true); return false; }
+  const indexes = epIndexes($('conn-url').value);
+  if (!indexes.length) {
+    show('No Endpoint index yet for this Bitbucket URL. In the <a href="#" data-tab="repo">Repository</a> tab, scan the repository: its Endpoints list becomes the index.', true);
+    return false;
+  }
+  const where = indexes.map(ix => `${ix.project}/${ix.repo}${ix.scanned ? '/' + ix.scanned : ''} (${ago(ix.at)})`).join(', ');
+  findMatches = indexes.flatMap(ix => Java.searchIndex(ix.rows, api).map(m => ({ ...m, project: ix.project, repo: ix.repo })))
+    .sort((a, b) => (a.match === b.match ? b.path.length - a.path.length : a.match === 'exact' ? -1 : 1));
+  if (!findMatches.length) {
+    show(`No mapping in the Endpoint index matches <code>${esc(api)}</code>. Searched: ${esc(where)}. Rescan in the <a href="#" data-tab="repo">Repository</a> tab if the code has changed.`, true);
+    return false;
+  }
+  // The best matches: the exact ones, else the longest end-of-path ones. One file among them: use it.
+  const best = findMatches.filter(m => m.match === findMatches[0].match && (m.match === 'exact' || m.path.length === findMatches[0].path.length));
+  const files = [...new Set(best.map(m => `${m.project}/${m.repo}/${m.file}`))];
+  if (files.length === 1) {
+    const m = best[0];
+    fillEndpointBox(m.project, m.repo, m.file);
+    const verbs = [...new Set(best.map(x => x.methods).filter(Boolean))].join(', ');
+    const methods = [...new Set(best.map(x => `${x.cls}.${x.method}()`))].map(esc).join(', ');
+    show(`Found <code>${esc(m.path)}</code>${verbs ? ` (${esc(verbs)})` : ''}: <b>${methods}</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>` +
+      ` (${m.match === 'exact' ? 'exact match' : 'matches end of API'}). The Endpoint box is filled in${auto ? '' : '; Pull from Bitbucket when ready'}.`);
+    return true;
+  }
+  show(`<div>${findMatches.length} mappings match <code>${esc(api)}</code> in ${files.length} files. Pick the Endpoint:</div>` +
+    `<div class="table-wrap"><table><thead><tr><th>Match</th><th>HTTP</th><th>Path</th><th>Endpoint</th><th>File</th><th></th></tr></thead><tbody>` +
+    findMatches.map((m, i) => `<tr><td><span class="pill ${m.match}">${m.match === 'exact' ? 'Exact' : 'End of API'}</span></td><td>${esc(m.methods) || '—'}</td>` +
+      `<td><code>${esc(m.path)}</code></td><td>${esc(m.cls)}.<b>${esc(m.method)}</b>()</td><td title="${esc(m.file)}">${esc(m.project)}/${esc(m.repo)} · ${esc(m.file.split('/').pop())}</td>` +
+      `<td><button type="button" class="find-use" data-i="${i}">Use</button></td></tr>`).join('') +
+    '</tbody></table></div>');
+  return false;
+}
+
+$('find-ep').addEventListener('click', () => findEndpoint());
+$('find-ep-result').addEventListener('click', e => {
+  const b = e.target.closest('.find-use');
+  if (!b) return;
+  const m = findMatches[Number(b.dataset.i)];
+  fillEndpointBox(m.project, m.repo, m.file);
+  $('find-ep-result').innerHTML = `Using <b>${esc(m.cls)}.${esc(m.method)}()</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>. The Endpoint box is filled in; Pull from Bitbucket when ready.`;
+  $('find-ep-result').className = 'find-result';
+  $('files-section').open = true;
+});
+// A new API: the last result no longer applies.
+$('api').addEventListener('input', () => { $('find-ep-result').hidden = true; });
+
 // ---- Pull the files and follow API path -> Endpoint -> API -> Controller ----
 
 const FILE_ORDER = ['route', 'processor', 'endpoint', 'api', 'controller', 'command'];
@@ -834,7 +932,15 @@ $('form').addEventListener('submit', async e => {
     $(!conn.baseUrl ? ($('conn-url').hidden ? 'conn-url-select' : 'conn-url') : !conn.user ? 'conn-user' : 'conn-pass').focus();
     return;
   }
-  const chosen = parts.flatMap(p => p.fileUrls());
+  // An API but no Endpoint File: look it up in the Endpoint index first (stops if not one clear file).
+  const epBox = parts.find(p => p.key === 'endpoint');
+  if ($('api').value.trim() && !epBox.files[0].name.value.trim()) {
+    if (!findEndpoint(true)) {
+      setStatus('No Endpoint File: see the Endpoint search under API.', true);
+      return;
+    }
+  }
+  const chosen = parts.flatMap(p => p.fileUrls()).filter(c => c.part.key !== 'repoScan');
   if (!chosen.length) {
     setStatus('Fill in the Endpoint File (and the API and Controller Files).', true);
     $('files-section').open = true;

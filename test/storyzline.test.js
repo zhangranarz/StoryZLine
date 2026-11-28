@@ -1174,3 +1174,26 @@ test('Repository tab demo: the Path -> Endpoint mappings of the files under the 
   ]);
   assert.deepStrictEqual(map('EndpointHeaders.java'), []);  // shown as "no Spring or JAX-RS mapping"
 });
+
+test('Find Endpoint: the API searched in the Endpoint index, like in an Endpoint file', () => {
+  const { searchIndex } = require('../public/shared/java');
+  const rows = [
+    { methods: 'GET', path: '/accounts/{accountId}', cls: 'AccountEndpoint', method: 'getAccount', file: 'src/main/java/com/endpoint/AccountEndpoint.java' },
+    { methods: 'GET', path: '/accounts/{accountId}/balance', cls: 'AccountEndpoint', method: 'getBalance', file: 'src/main/java/com/endpoint/AccountEndpoint.java' },
+    { methods: 'GET', path: '/transfers/{transferRef}', cls: 'TransferEndpoint', method: 'getTransfer', file: 'src/main/java/com/endpoint/TransferEndpoint.java' },
+    { methods: 'DELETE', path: '/transfers/{transferRef}', cls: 'TransferEndpoint', method: 'cancelTransfer', file: 'src/main/java/com/endpoint/TransferEndpoint.java' },
+    { methods: 'POST', path: '/balance', cls: 'Other', method: 'x', file: 'Other.java' },
+  ];
+  const found = api => searchIndex(rows, api).map(m => `${m.match} ${m.methods} ${m.path} ${m.cls}.${m.method}`);
+  // A context path and a query string are allowed for; the longer end-of-path match comes first.
+  assert.deepStrictEqual(found('/spl-banking/accounts/123-456/balance?x=1'), [
+    'suffix GET /accounts/{accountId}/balance AccountEndpoint.getBalance',
+    'suffix POST /balance Other.x',
+  ]);
+  assert.deepStrictEqual(found('https://host/transfers/T-9'), [
+    'exact GET /transfers/{transferRef} TransferEndpoint.getTransfer',
+    'exact DELETE /transfers/{transferRef} TransferEndpoint.cancelTransfer',
+  ]);
+  assert.deepStrictEqual(found('/payments/submit'), []);
+  assert.deepStrictEqual(searchIndex(undefined, '/x'), []);
+});

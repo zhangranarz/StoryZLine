@@ -587,6 +587,13 @@ function matchEndpoints(endpoints, api) {
   return out.sort((a, b) => (a.match === b.match ? b.path.length - a.path.length : a.match === 'exact' ? -1 : 1));
 }
 
+// The Endpoint index (Repository tab: one row per mapping, { path, methods, cls, method, file, ... })
+// searched for an API, by the same rules as an Endpoint file: exact matches first, then the longest
+// end-of-path matches. Each result is its row with match: 'exact' | 'suffix'.
+function searchIndex(rows, api) {
+  return matchEndpoints((rows || []).map(r => ({ ...r, paths: [r.path] })), api).map(({ paths, ...m }) => m);
+}
+
 // Lines that mention the eCommAPI text or its last path segment.
 function textHits(src, api) {
   const target = normaliseApi(api);
@@ -612,7 +619,7 @@ function analyse(src, api) {
   };
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, normaliseApi, stripComments };
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, normaliseApi, stripComments };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();

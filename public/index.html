@@ -26,10 +26,14 @@
     <section id="panel-api" class="panel" role="tabpanel" aria-labelledby="tab-api">
       <form id="form" class="card">
         <div id="login-summary" class="summary"></div>
-        <label>
-          <span>API</span>
-          <input id="api" name="api" placeholder="/spl-banking/enq/customer/portfolio/12345" autocomplete="off">
-        </label>
+        <div class="api-field">
+          <label for="api"><span>API</span></label>
+          <div class="api-row">
+            <input id="api" name="api" placeholder="/spl-banking/enq/customer/portfolio/12345" autocomplete="off">
+            <button id="find-ep" type="button" title="Find the Endpoint file for this API in the Endpoint index (made by the Repository tab)">Find Endpoint</button>
+          </div>
+          <div id="find-ep-result" class="find-result" hidden></div>
+        </div>
         <!-- One collapsible section holding the Endpoint, Route, APIController and Command boxes (from #part-template) -->
         <details id="files-section" class="files-section" open>
           <summary><span class="files-title">Files</span> <span class="rf-toggle" aria-hidden="true"></span> <span id="files-summary" class="files-summary"></span></summary>

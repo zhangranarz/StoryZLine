@@ -10,7 +10,7 @@ Try StoryZLine without a real Bitbucket: a pretend Bitbucket serves the sample R
 
 ## Try the Repository tab
 
-In **Repository**, pick Repository `banking-api` and click **Pull from Bitbucket**: its 17 files are shown as a folder tree (`src/main/java/com/...` and `src/main/resources/routes/...`), and **Endpoints** lists the six mappings of the files in `com/endpoint/` (`AccountEndpoint`, Spring; `TransferEndpoint`, JAX-RS; `EndpointHeaders` has none). Click **Trace** on a row to fill in the eComm tab with it; change the folder to `api` to map `PaymentEndpoint`. Type `processor` in the filter to see only the two Processor classes; put `src/main/resources` in Path to scan just that folder.
+In **Repository**, pick Repository `banking-api` and click **Pull from Bitbucket**: its 17 files are shown as a folder tree (`src/main/java/com/...` and `src/main/resources/routes/...`), and **Endpoints** lists the six mappings of the files in `com/endpoint/` (`AccountEndpoint`, Spring; `TransferEndpoint`, JAX-RS; `EndpointHeaders` has none). Click **Trace** on a row to fill in the eComm tab with it; change the folder to `api` to map `PaymentEndpoint`. That list is now the Endpoint index: in the eComm tab, type API `/spl-banking/accounts/123/balance` and click **Find Endpoint** (or clear the Endpoint File and click Pull): the Endpoint box is filled in with `AccountEndpoint`. Type `processor` in the filter to see only the two Processor classes; put `src/main/resources` in Path to scan just that folder.
 
 ## Try it in the eComm tab
 
