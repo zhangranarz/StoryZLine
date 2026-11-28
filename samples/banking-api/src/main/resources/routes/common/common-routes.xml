@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Demo shared routes for StoryZLine (a second Reference File, in its own folder): invented, not a real application's. -->
-<routes xmlns="http://camel.apache.org/schema/spring">
+<routes xmlns="http://camel.apache.org/schema/spring" xmlns:beans="http://www.springframework.org/schema/beans">
 
     <route id="common.trace">
         <from uri="direct:common.trace"/>
         <log message="Trace ${routeId} ${header.paymentRef}"/>
     </route>
+
+    <!-- A bean whose class comes from a shared library: its Java file is not in this repository. -->
+    <beans:bean id="traceFormatter" class="com.shared.trace.TraceFormatter"/>
 </routes>

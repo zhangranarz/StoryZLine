@@ -810,10 +810,21 @@ async function mapRoutes() {
   $('rm-state').textContent = 'reading…';
   $('rm-state').className = 'state';
   rmRows = [];
+  bmRows = [];
+  $('bm-result').hidden = false;
+  $('bm-copy').hidden = true;
+  $('bm-table').hidden = true;
+  $('bm-state').textContent = 'reading…';
+  $('bm-state').className = 'state';
+  $('bm-note').hidden = true;
   const note = (text, bad = false) => { $('rm-note').textContent = text; $('rm-note').className = 'note' + (bad ? ' error' : ''); $('rm-note').hidden = !text; };
   if (!list.length) {
     $('rm-state').textContent = '';
+    $('bm-state').textContent = '';
     note(`No .xml file is under a folder named "${folder}" here. Change the folder name and click Map routes.`);
+    $('bm-note').textContent = 'No XML files to read: see Routes.';
+    $('bm-note').className = 'note';
+    $('bm-note').hidden = false;
     return;
   }
   note('');
@@ -832,6 +843,7 @@ async function mapRoutes() {
       const routes = Camel.parseRoutes(res.content);
       if (!routes.length) noRoute++;
       for (const r of routes) rmRows.push({ id: r.id, from: r.from, calls: Camel.routeCalls(r), line: r.line, file, browse: res.loc.browseUrl });
+      for (const b of Camel.parseBeans(res.content)) bmRows.push({ id: b.id, cls: b.cls, line: b.line, file, browse: res.loc.browseUrl });
     }
   };
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
@@ -843,6 +855,7 @@ async function mapRoutes() {
   for (const r of rmRows) if (r.from) seen.set(r.from, (seen.get(r.from) || 0) + 1);
   for (const r of rmRows) r.dup = r.from && seen.get(r.from) > 1;
   drawRouteTable(scan);
+  drawBeanTable(scan, list.length - failed.length);
   const files = list.length - failed.length;
   const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
   $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
@@ -868,6 +881,62 @@ function drawRouteTable(scan) {
   $('rm-table').hidden = !rmRows.length;
   $('rm-copy').hidden = !rmRows.length;
 }
+
+// ---- Repository tab: Bean Id -> class (and its Java file) in the same XML files as Routes ----
+
+let bmRows = [];
+
+// Each bean's Java file is worked out as for the Processor pane (the XML's module: before src/main,
+// then src/main/java and the package) and looked up in the scanned file list.
+function drawBeanTable(scan, filesRead) {
+  const have = new Set(scan.files);
+  const inScan = p => !scan.folder || p.startsWith(scan.folder + '/');
+  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  bmRows.sort((a, b) => byText(a.id, b.id) || byText(a.file, b.file));
+  const count = new Map();
+  for (const r of bmRows) count.set(r.id, (count.get(r.id) || 0) + 1);
+  for (const r of bmRows) {
+    r.dup = count.get(r.id) > 1;
+    r.java = Loc.javaPathFor(r.file, r.cls);
+    r.found = r.java ? (have.has(r.java) ? 'yes' : inScan(r.java) ? 'no' : 'outside') : 'nopath';
+    try { r.javaUrl = r.java ? Loc.resolveLocation(r.java, scan.cfg).browseUrl : ''; } catch { r.javaUrl = ''; }
+  }
+  const cloud = Loc.isCloud(scan.cfg);
+  $('bm-table').querySelector('tbody').innerHTML = bmRows.map(r => `
+    <tr>
+      <td><code>${esc(r.id)}</code>${r.dup ? ' <span class="pill dup" title="Another bean has the same id">duplicate</span>' : ''}</td>
+      <td><code>${esc(r.cls)}</code></td>
+      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>`
+        : r.found === 'no' ? `<span class="rf-note bad" title="${esc(r.java)}">not in the repository</span>`
+        : r.found === 'outside' ? `<span class="rf-note" title="${esc(r.java)}">outside the scanned folder</span>`
+        : '<span class="rf-note">not a class name</span>'}</td>
+      <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
+    </tr>`).join('');
+  $('bm-table').hidden = !bmRows.length;
+  $('bm-copy').hidden = !bmRows.length;
+  const missing = bmRows.filter(r => r.found === 'no').length;
+  const dups = new Set(bmRows.filter(r => r.dup).map(r => r.id)).size;
+  $('bm-state').textContent = `${bmRows.length} bean${bmRows.length === 1 ? '' : 's'} in ${filesRead} file${filesRead === 1 ? '' : 's'}`;
+  $('bm-state').className = 'state' + (bmRows.length && !missing ? ' ok' : '');
+  const text = [
+    !bmRows.length ? 'No <bean id="…" class="…"> in these XML files.' : '',
+    missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file at src/main/java/… in this repository (a library class, or another module).` : '',
+    dups ? `${dups} bean id${dups === 1 ? ' is' : 's are'} defined more than once (marked).` : '',
+  ].filter(Boolean).join(' ');
+  $('bm-note').textContent = text;
+  $('bm-note').className = 'note';
+  $('bm-note').hidden = !text;
+}
+
+$('bm-copy').addEventListener('click', async () => {
+  const text = [['Bean Id', 'Class', 'Java file', 'Found', 'Defined in', 'Line'], ...bmRows.map(r => [r.id, r.cls, r.java || '', r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setRepoStatus(`${bmRows.length} beans copied (tab-separated, pastes into Excel).`);
+  } catch {
+    setRepoStatus('Clipboard not available in this browser.', true);
+  }
+});
 
 $('rm-copy').addEventListener('click', async () => {
   const text = [['Route Id', 'From URI', 'File', 'Line'], ...rmRows.map(r => [r.id, r.from, r.file, r.line])].map(cols => cols.join('\t')).join('\n');

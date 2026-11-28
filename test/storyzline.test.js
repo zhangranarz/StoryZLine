@@ -1229,3 +1229,18 @@ test('routeCalls: the other routes a route calls, at any depth, once each', () =
   const [r] = Camel.parseRoutes('<routes><route id="a"><from uri="direct:a"/><to uri="direct:b"/><wireTap uri="seda:c?size=5"/><to uri="direct:b"/><to uri="bean:x"/><log message="direct:no"/></route></routes>');
   assert.deepStrictEqual(Camel.routeCalls(r), ['b', 'c']);
 });
+
+test('Repository tab demo: bean id -> class -> Java file for the XML files under routes', () => {
+  const { javaPathFor } = require('../public/shared/location');
+  const dir = 'src/main/resources/routes/';
+  const rows = ['base/base-routes.xml', 'common/common-routes.xml'].flatMap(f => Camel.parseBeans(sample('banking-api/' + dir + f)).map(b => {
+    const java = javaPathFor(dir + f, b.cls);
+    return `${b.id} ${b.cls} ${java} ${fs.existsSync(path.join(SAMPLES, 'banking-api', java)) ? 'found' : 'missing'}`;
+  }));
+  assert.deepStrictEqual(rows, [
+    'paymentRequestCheck com.base.processor.PaymentRequestCheck src/main/java/com/base/processor/PaymentRequestCheck.java found',
+    'validateSubmitProcessor com.base.processor.ValidateSubmitProcessor src/main/java/com/base/processor/ValidateSubmitProcessor.java found',
+    'auditService com.base.service.AuditService src/main/java/com/base/service/AuditService.java found',
+    'traceFormatter com.shared.trace.TraceFormatter src/main/java/com/shared/trace/TraceFormatter.java missing',
+  ]);
+});
