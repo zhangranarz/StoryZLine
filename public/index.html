@@ -46,28 +46,88 @@
       </form>
 
       <section id="result" hidden>
-        <div class="card">
-          <div class="card-title">Process <span id="diagram-state" class="state"></span></div>
-          <div id="diagram" class="diagram"></div>
+        <!-- Results in sub-tabs (Process, Route, Endpoint, APIController), some with sub-sub-tabs; the code panes go in their slots -->
+        <div id="ec-tabs" class="subtabs" role="tablist" aria-label="eComm results">
+          <button type="button" class="subtab" role="tab" data-ec="process" aria-controls="ec-process" aria-selected="false" tabindex="-1">Process</button>
+          <button type="button" class="subtab" role="tab" data-ec="route" aria-controls="ec-route" aria-selected="false" tabindex="-1">Route</button>
+          <button type="button" class="subtab" role="tab" data-ec="endpoint" aria-controls="ec-endpoint" aria-selected="false" tabindex="-1">Endpoint</button>
+          <button type="button" class="subtab" role="tab" data-ec="apictl" aria-controls="ec-apictl" aria-selected="false" tabindex="-1">APIController</button>
         </div>
-        <div class="card">
-          <div class="card-title">Flow <span id="flow-state" class="state"></span></div>
-          <div class="table-wrap">
-            <table id="flow">
-              <thead><tr><th>HTTP</th><th>Path</th><th>Match</th><th>Endpoint</th><th>Route</th><th>API</th><th>Controller</th><th>Command</th></tr></thead>
-              <tbody></tbody>
-            </table>
+        <div class="ec-sub" id="ec-process" data-ec="process" role="tabpanel">
+          <div class="subtabs subsubtabs" role="tablist" aria-label="process">
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="process" aria-controls="ec-process-process" aria-selected="false" tabindex="-1">Process</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="flow" aria-controls="ec-process-flow" aria-selected="false" tabindex="-1">Flow</button>
           </div>
-          <p id="flow-note" class="note" hidden></p>
-        </div>
-        <div id="route-flow-card" class="card" hidden>
-          <div class="card-title rf-title">Route flow <span id="route-flow-state" class="state"></span>
-            <span class="rf-all"><button id="rf-expand-all" type="button" hidden>Expand all</button> <button id="rf-hide-all" type="button" hidden>Hide all</button></span>
+          <div class="ec-subsub" id="ec-process-process" data-ecsub="process" role="tabpanel">
+            <div class="card">
+              <div class="card-title">Process <span id="diagram-state" class="state"></span></div>
+              <div id="diagram" class="diagram"></div>
+            </div>
+            <p class="note ec-empty">Nothing to draw yet.</p>
           </div>
-          <div id="route-flow"></div>
+          <div class="ec-subsub" id="ec-process-flow" data-ecsub="flow" role="tabpanel">
+            <div class="card">
+              <div class="card-title">Flow <span id="flow-state" class="state"></span></div>
+              <div class="table-wrap">
+                <table id="flow">
+                  <thead><tr><th>HTTP</th><th>Path</th><th>Match</th><th>Endpoint</th><th>Route</th><th>API</th><th>Controller</th><th>Command</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p id="flow-note" class="note" hidden></p>
+            </div>
+            <p class="note ec-empty">No flow yet.</p>
+          </div>
         </div>
-        <!-- one code pane per pulled file, built from #pane-template -->
-        <div id="panes"></div>
+        <div class="ec-sub" id="ec-route" data-ec="route" role="tabpanel">
+          <div class="subtabs subsubtabs" role="tablist" aria-label="route">
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="routeflow" aria-controls="ec-route-routeflow" aria-selected="false" tabindex="-1">Route flow</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="routefile" aria-controls="ec-route-routefile" aria-selected="false" tabindex="-1">Route file</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="processor" aria-controls="ec-route-processor" aria-selected="false" tabindex="-1">Processor</button>
+          </div>
+          <div class="ec-subsub" id="ec-route-routeflow" data-ecsub="routeflow" role="tabpanel">
+            <div id="route-flow-card" class="card" hidden>
+              <div class="card-title rf-title">Route flow <span id="route-flow-state" class="state"></span>
+                <span class="rf-all"><button id="rf-expand-all" type="button" hidden>Expand all</button> <button id="rf-hide-all" type="button" hidden>Hide all</button></span>
+              </div>
+              <div id="route-flow"></div>
+            </div>
+            <p class="note ec-empty">No Route flow for this row: no &lt;route&gt; was found by the Endpoint method name.</p>
+          </div>
+          <div class="ec-subsub" id="ec-route-routefile" data-ecsub="routefile" role="tabpanel">
+            <div class="ec-slot" id="slot-route"></div>
+            <p class="note ec-empty">No Route file was pulled.</p>
+          </div>
+          <div class="ec-subsub" id="ec-route-processor" data-ecsub="processor" role="tabpanel">
+            <div class="ec-slot" id="slot-processor"></div>
+            <p class="note ec-empty">No Processor: no bean of the Route flow has a &lt;bean class&gt; in the pulled files.</p>
+          </div>
+        </div>
+        <div class="ec-sub" id="ec-endpoint" data-ec="endpoint" role="tabpanel">
+          <div class="ec-subsub" id="ec-endpoint-endpoint" data-ecsub="endpoint" role="tabpanel">
+            <div class="ec-slot" id="slot-endpoint"></div>
+            <p class="note ec-empty">No Endpoint file was pulled.</p>
+          </div>
+        </div>
+        <div class="ec-sub" id="ec-apictl" data-ec="apictl" role="tabpanel">
+          <div class="subtabs subsubtabs" role="tablist" aria-label="apictl">
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="api" aria-controls="ec-apictl-api" aria-selected="false" tabindex="-1">API</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="controller" aria-controls="ec-apictl-controller" aria-selected="false" tabindex="-1">Controller</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="command" aria-controls="ec-apictl-command" aria-selected="false" tabindex="-1">Command</button>
+          </div>
+          <div class="ec-subsub" id="ec-apictl-api" data-ecsub="api" role="tabpanel">
+            <div class="ec-slot" id="slot-api"></div>
+            <p class="note ec-empty">No API file was pulled.</p>
+          </div>
+          <div class="ec-subsub" id="ec-apictl-controller" data-ecsub="controller" role="tabpanel">
+            <div class="ec-slot" id="slot-controller"></div>
+            <p class="note ec-empty">No Controller file was pulled.</p>
+          </div>
+          <div class="ec-subsub" id="ec-apictl-command" data-ecsub="command" role="tabpanel">
+            <div class="ec-slot" id="slot-command"></div>
+            <p class="note ec-empty">No Command file: none was pulled, and no @CommandHandler names one.</p>
+          </div>
+        </div>
       </section>
     </section>
 

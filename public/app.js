@@ -1536,6 +1536,7 @@ function render(results, apiPath, handlers = {}) {
   view.linkable = [['controller', 'Controller'], ['api', 'API']].flatMap(([key, label]) =>
     (src(key) != null ? Java.findMethods(src(key)).map(m => ({ key, label, name: m.name, declLine: m.declLine })) : []));
   $('result').hidden = false;
+  showEc(store.get('ecTab') || 'process');
 
   const none = '<span class="none">—</span>';
   const notPulled = '<span class="none">not pulled</span>';
@@ -1593,16 +1594,77 @@ function render(results, apiPath, handlers = {}) {
   $('flow-note').textContent = notes.join(' ');
   $('flow-note').hidden = !notes.length;
 
-  $('panes').innerHTML = '';
+  // Each code pane goes in its slot in the sub-tabs (Route file, Processor, Endpoint, API, Controller, Command).
+  for (const slot of document.querySelectorAll('#result .ec-slot')) slot.innerHTML = '';
   for (const key of FILE_ORDER) {
     if (!files[key] && !(key === 'command' && flows.rows.some(r => r.commandAuto)) && !(key === 'processor' && view.beans.size)) continue;
     const pane = $('pane-template').content.firstElementChild.cloneNode(true);
     pane.dataset.pane = key;
-    $('panes').append(pane);
+    $('slot-' + key).append(pane);
     view.panes[key] = pane;
   }
   select(0);
 }
+
+// ---- eComm results in sub-tabs: Process (Process, Flow), Route (Route flow, Route file, Processor),
+// Endpoint, APIController (API, Controller, Command). The choices are remembered in this browser. ----
+
+const EC_SUBS = { process: ['process', 'flow'], route: ['routeflow', 'routefile', 'processor'], endpoint: ['endpoint'], apictl: ['api', 'controller', 'command'] };
+// Where each code pane is: [sub-tab, sub-sub-tab].
+const PANE_TAB = { route: ['route', 'routefile'], processor: ['route', 'processor'], endpoint: ['endpoint', 'endpoint'], api: ['apictl', 'api'], controller: ['apictl', 'controller'], command: ['apictl', 'command'] };
+
+function showEc(sub, subsub, focus = false) {
+  if (!EC_SUBS[sub]) sub = 'process';
+  if (!EC_SUBS[sub].includes(subsub)) subsub = store.get('ecSub.' + sub) || EC_SUBS[sub][0];
+  if (!EC_SUBS[sub].includes(subsub)) subsub = EC_SUBS[sub][0];
+  for (const b of document.querySelectorAll('#ec-tabs [data-ec]')) {
+    const on = b.dataset.ec === sub;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  }
+  for (const p of document.querySelectorAll('#result .ec-sub')) p.hidden = p.dataset.ec !== sub;
+  const panel = $('ec-' + sub);
+  for (const b of panel.querySelectorAll('[data-ecsub][role=tab]')) {
+    const on = b.dataset.ecsub === subsub;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  for (const p of panel.querySelectorAll('.ec-subsub')) p.hidden = p.dataset.ecsub !== subsub;
+  store.set('ecTab', sub);
+  store.set('ecSub.' + sub, subsub);
+}
+
+// Shows the tab that holds a code pane (for links that jump to code).
+function revealPane(key) {
+  const t = PANE_TAB[key];
+  if (t) showEc(t[0], t[1]);
+}
+
+$('result').addEventListener('click', e => {
+  const top = e.target.closest('#ec-tabs [data-ec]');
+  if (top) { showEc(top.dataset.ec); return; }
+  const sub = e.target.closest('.ec-sub [data-ecsub][role=tab]');
+  if (sub) showEc(sub.closest('.ec-sub').dataset.ec, sub.dataset.ecsub);
+});
+// Arrow keys move along a tab bar, as in the main tabs.
+$('result').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const tab = e.target.closest('[role=tab][data-ec], [role=tab][data-ecsub]');
+  if (!tab) return;
+  e.preventDefault();
+  const step = e.key === 'ArrowRight' ? 1 : -1;
+  if (tab.dataset.ec) {
+    const keys = Object.keys(EC_SUBS);
+    showEc(keys[(keys.indexOf(tab.dataset.ec) + step + keys.length) % keys.length], undefined, true);
+  } else {
+    const sub = tab.closest('.ec-sub').dataset.ec;
+    const keys = EC_SUBS[sub];
+    const next = keys[(keys.indexOf(tab.dataset.ecsub) + step + keys.length) % keys.length];
+    showEc(sub, next);
+    $('ec-' + sub).querySelector(`[data-ecsub="${next}"][role=tab]`).focus();
+  }
+});
 
 function select(i) {
   if (!view) return;
@@ -1781,6 +1843,7 @@ let referenceOpen = false;  // the Reference list: hidden until the user expands
 function jumpTo(key, line, file) {
   const pane = view.panes[key];
   if (!pane) return;
+  revealPane(key);
   if (key === 'route' && file != null && view.routeFiles.length > 1) {
     view.routeTab = file;
     view.routeForce = file;  // shown even when "Hide files without a route" would hide it
@@ -2114,7 +2177,7 @@ $('flow').addEventListener('keydown', e => {
   }
 });
 
-$('panes').addEventListener('click', async e => {
+$('result').addEventListener('click', async e => {
   const pane = e.target.closest('.pane');
   if (!pane || !view) return;
   const key = pane.dataset.pane;

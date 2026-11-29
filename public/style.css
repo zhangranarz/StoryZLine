@@ -164,6 +164,14 @@ pre { margin: 0; overflow: auto; max-height: 75vh; background: var(--code-bg); f
 .subtab-count { min-width: 20px; padding: 0 6px; border-radius: 9px; background: var(--border); color: var(--text); font: 600 11px/18px system-ui, sans-serif; text-align: center; }
 .subtab[aria-selected="true"] .subtab-count { background: var(--accent); color: var(--accent-text); }
 #repo-subs .repo-sub { margin-top: 0; border-top: none; border-radius: 0 0 10px 10px; }
+/* eComm results: sub-tabs, and inside some of them a second, smaller row of sub-sub-tabs. */
+.subsubtabs { margin-top: 10px; padding: 0 4px; }
+.subsubtab { padding: 5px 12px; font-size: 13px; }
+.ec-subsub > .card:first-child, .ec-slot > .pane:first-child { margin-top: 10px; }
+.ec-empty { margin: 14px 4px; }
+/* The note shows only while its tab has nothing in it. */
+.ec-subsub:has(> .card:not([hidden])) > .ec-empty,
+.ec-subsub:has(> .ec-slot > .pane) > .ec-empty { display: none; }
 .pane-tab { display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 6px 12px; border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: none; color: var(--text); font: 600 12px ui-monospace, Consolas, monospace; }
 .pane-tab.empty { color: var(--muted); font-weight: 400; }
 .pane-tab:hover { background: var(--card); }
