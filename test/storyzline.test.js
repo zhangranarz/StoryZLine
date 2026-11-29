@@ -1283,7 +1283,7 @@ test('Processor list: package, class, @Component and Camel Processor of the Java
     'com.base.processor.fraud FraudScoreProcessor fraudScore Processor',
   ]);
   // value = "…", a fully qualified annotation, a commented-out one, and look-alike interfaces.
-  assert.deepStrictEqual(classInfo('package p;\n// @Component("old")\n@org.springframework.stereotype.Component(value = "x")\nclass A implements Serializable, org.apache.camel.Processor {}').component, { name: 'x', explicit: true });
+  assert.deepStrictEqual(classInfo('package p;\n// @Component("old")\n@org.springframework.stereotype.Component(value = "x")\nclass A implements Serializable, org.apache.camel.Processor {}').component, { name: 'x', explicit: true, line: 3 });
   assert.strictEqual(classInfo('package p;\nclass B implements ProcessorFactory, AsyncProcessorish {}').processor, false);
   assert.deepStrictEqual(classInfo('// nothing here').cls, '');
 });

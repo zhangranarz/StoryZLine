@@ -633,8 +633,10 @@ function classInfo(src) {
   const head = text.slice(0, decl.index);
   const ann = [...head.matchAll(/@(?:org\.springframework\.stereotype\.)?Component\b(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\))?/g)].pop();
   const cls = decl[2];
+  // component.line: the line of the @Component annotation ("Defined in").
+  const annLine = ann ? head.slice(0, ann.index).split('\n').length : 0;
   const component = ann
-    ? (ann[1] ? { name: ann[1], explicit: true } : { name: cls.charAt(0).toLowerCase() + cls.slice(1), explicit: false })
+    ? (ann[1] ? { name: ann[1], explicit: true, line: annLine } : { name: cls.charAt(0).toLowerCase() + cls.slice(1), explicit: false, line: annLine })
     : null;
   // The class header up to its body: "class X extends Y implements A, org.apache.camel.Processor {".
   const header = text.slice(decl.index, text.indexOf('{', decl.index) < 0 ? undefined : text.indexOf('{', decl.index));

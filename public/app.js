@@ -982,19 +982,24 @@ async function mapProcessors() {
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
   if (run !== pmRun) return;
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-  pmRows.sort((a, b) => byText(a.pkg, b.pkg) || byText(a.cls || a.file, b.cls || b.file));
+  // As in Bean: by Component (like Bean Id); files without @Component last.
+  pmRows.sort((a, b) => (!a.component - !b.component) || byText(a.component ? a.component.name : '', b.component ? b.component.name : '') || byText(a.file, b.file));
   // The same component name on two classes: Spring would refuse to start.
   const count = new Map();
   for (const r of pmRows) if (r.component) count.set(r.component.name, (count.get(r.component.name) || 0) + 1);
-  for (const r of pmRows) r.dup = !!r.component && count.get(r.component.name) > 1;
+  for (const r of pmRows) {
+    r.dup = !!r.component && count.get(r.component.name) > 1;
+    r.fqcn = r.cls ? (r.pkg ? `${r.pkg}.${r.cls}` : r.cls) : '';
+  }
   const cloud = Loc.isCloud(scan.cfg);
+  const at = (r, line) => `${esc(r.browse)}${line ? (cloud ? '#lines-' : '#') + line : ''}`;
+  // The same columns as Bean: Component (like Bean Id), Class, Java file, Defined in (the @Component line).
   $('pm-table').querySelector('tbody').innerHTML = pmRows.map(r => `
     <tr>
-      <td><code>${esc(r.pkg) || '<span class="none">(no package)</span>'}</code></td>
-      <td>${r.cls ? `<code>${esc(r.cls)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}` : '<span class="none">—</span>'}</td>
       <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none">—</span>'}</td>
-      <td>${r.processor ? '✓' : '<span class="none">—</span>'}</td>
-      <td><a href="${esc(r.browse)}${r.line ? (cloud ? '#lines-' : '#') + r.line : ''}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
+      <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
+      <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
+      <td>${r.component ? `<a href="${at(r, r.component.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.component.line}</a>` : '<span class="none">—</span>'}</td>
     </tr>`).join('');
   $('pm-table').hidden = !pmRows.length;
   $('pm-copy').hidden = !pmRows.length;
@@ -1011,8 +1016,8 @@ async function mapProcessors() {
 }
 
 $('pm-copy').addEventListener('click', async () => {
-  const text = [['Package name', 'Class', 'Component', 'Default name', 'Camel Processor', 'File'],
-    ...pmRows.map(r => [r.pkg, r.cls, r.component ? r.component.name : '', r.component && !r.component.explicit ? 'yes' : '', r.processor ? 'yes' : '', r.file])].map(cols => cols.join('\t')).join('\n');
+  const text = [['Component', 'Default name', 'Class', 'Camel Processor', 'Java file', 'Defined in line'],
+    ...pmRows.map(r => [r.component ? r.component.name : '', r.component && !r.component.explicit ? 'yes' : '', r.fqcn, r.processor ? 'yes' : '', r.file, r.component ? r.component.line : ''])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${pmRows.length} processors copied (tab-separated, pastes into Excel).`);
