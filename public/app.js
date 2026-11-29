@@ -1021,7 +1021,7 @@ async function mapProcessors() {
   // Columns as in Bean, without Defined in: Component (like Bean Id), Class, File path (its folder), Java file.
   $('pm-table').querySelector('tbody').innerHTML = pmRows.map(r => `
     <tr>
-      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none">—</span>'}</td>
+      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none" title="No @Component on this class">N/A</span>'}</td>
       <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
       <td><code class="file-path">${esc(r.file.split('/').slice(0, -1).join('/')) || '/'}</code></td>
       <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
@@ -1045,7 +1045,7 @@ async function mapProcessors() {
 
 $('pm-copy').addEventListener('click', async () => {
   const text = [['Component', 'Default name', 'Class', 'Camel Processor', 'File path', 'Java file'],
-    ...pmRows.map(r => [r.component ? r.component.name : '', r.component && !r.component.explicit ? 'yes' : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
+    ...pmRows.map(r => [r.component ? r.component.name : 'N/A', r.component && !r.component.explicit ? 'yes' : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${pmRows.length} processors copied (tab-separated, pastes into Excel).`);
