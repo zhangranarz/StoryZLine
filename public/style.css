@@ -106,6 +106,7 @@ button:disabled { opacity: .6; cursor: wait; }
 #ep-table .ep-trace { padding: 3px 10px; font-size: 12px; }
 #ep-note.error, #rm-note.error { color: var(--err); }
 #rm-table td { vertical-align: top; }
+.file-path { color: var(--muted); font-size: 12px; word-break: break-all; }
 .pill.dup { background: var(--hit); color: var(--text); }
 /* Repository tab: the folder tree. */
 #repo-filter { width: 14rem; padding: 4px 10px; font-size: 13px; }
