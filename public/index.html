@@ -146,7 +146,7 @@
           <button type="button" class="subtab" role="tab" id="sub-folders" data-sub="folders" aria-controls="repo-result" aria-selected="false" tabindex="-1">Folders <span class="subtab-count" id="sub-folders-count"></span></button>
           <button type="button" class="subtab" role="tab" id="sub-endpoints" data-sub="endpoints" aria-controls="ep-result" aria-selected="false" tabindex="-1">Endpoints <span class="subtab-count" id="sub-endpoints-count"></span></button>
           <button type="button" class="subtab" role="tab" id="sub-routes" data-sub="routes" aria-controls="rm-result" aria-selected="false" tabindex="-1">Routes <span class="subtab-count" id="sub-routes-count"></span></button>
-          <button type="button" class="subtab" role="tab" id="sub-beans" data-sub="beans" aria-controls="bm-result" aria-selected="false" tabindex="-1">Beans <span class="subtab-count" id="sub-beans-count"></span></button>
+          <button type="button" class="subtab" role="tab" id="sub-beans" data-sub="beans" aria-controls="bm-result" aria-selected="false" tabindex="-1">Components <span class="subtab-count" id="sub-beans-count" title="Beans in the XML files"></span></button>
         </div>
       <section id="repo-result" class="card repo-sub" data-sub="folders" role="tabpanel" aria-labelledby="sub-folders">
         <div class="card-title rf-title">Folders <span id="repo-state" class="state"></span>
@@ -194,7 +194,7 @@
       </section>
       <section id="bm-result" class="card repo-sub" data-sub="beans" role="tabpanel" aria-labelledby="sub-beans">
         <!-- Sub-sub-tabs: Processor, and Bean (the bean id -> class -> Java file list) -->
-        <div id="bm-subtabs" class="subtabs subsubtabs bm-subtabs" role="tablist" aria-label="Beans">
+        <div id="bm-subtabs" class="subtabs subsubtabs bm-subtabs" role="tablist" aria-label="Components">
           <button type="button" class="subtab subsubtab" role="tab" data-bmsub="processor" aria-controls="bm-processor" aria-selected="false" tabindex="-1">Processor</button>
           <button type="button" class="subtab subsubtab" role="tab" data-bmsub="bean" aria-controls="bm-bean" aria-selected="true" tabindex="0">Bean</button>
         </div>
