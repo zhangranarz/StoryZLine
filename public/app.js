@@ -1670,6 +1670,7 @@ function select(i) {
   if (!view) return;
   view.selected = i;
   view.whole = {};
+  view.rfTab = 0;  // a new row starts on its first route
   view.routeForce = null;
   // The Route tab: the first file with a route for this row (else the first file with matching lines).
   if (view.routeFiles.length > 1) {
@@ -1794,9 +1795,16 @@ function drawRouteFlow() {
     }
     return html + '</li>';
   };
-  $('route-flow').innerHTML = found.map(({ route, file }) => {
+  // Several routes for the row: a tab each (route id and file), one shown at a time.
+  if (!(view.rfTab >= 0 && view.rfTab < found.length)) view.rfTab = 0;
+  const tabs = found.length > 1
+    ? `<div class="subtabs subsubtabs rf-tabs" role="tablist" aria-label="Routes of this row">${found.map(({ route, file }, i) =>
+      `<button type="button" class="subtab subsubtab rf-tab" role="tab" data-rf="${i}" aria-selected="${i === view.rfTab}" tabindex="${i === view.rfTab ? 0 : -1}">` +
+      `<code>${esc(route.id || route.from)}</code> <small>${esc(fileName(file))}</small></button>`).join('')}</div>`
+    : '';
+  $('route-flow').innerHTML = tabs + found.map(({ route, file }, i) => {
     const flow = Camel.followRoutes(route, view.camel, file);
-    return `<div class="rf-route"><div class="rf-head">route <code>${esc(route.id || route.from)}</code> ${at(file, route.line)}</div>` +
+    return `<div class="rf-route" data-rf="${i}"${found.length > 1 && i !== view.rfTab ? ' hidden' : ''}><div class="rf-head">route <code>${esc(route.id || route.from)}</code> ${at(file, route.line)}</div>` +
       `<ol><li><span class="rf-kind">from</span> <code>${esc(route.from)}</code> ${at(file, route.fromLine)}</li>${flow.steps.map(stepHtml).join('')}</ol></div>`;
   }).join('') + referenceCheck([...refs.values()], at, how) +
     (missing ? `<p class="note">Only routes in the pulled files are followed. ${view.routeFiles.some(f => f.key === 'routeRef')
@@ -1860,7 +1868,28 @@ function jumpTo(key, line, file) {
     setTimeout(() => el.classList.remove('flash'), 1200);
   }
 }
+// A route's tab in Flow (several routes for the row): show that route.
+function showRouteTab(i, focus = false) {
+  view.rfTab = i;
+  for (const t of $('route-flow').querySelectorAll('.rf-tab')) {
+    const on = Number(t.dataset.rf) === i;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    if (on && focus) t.focus();
+  }
+  for (const r of $('route-flow').querySelectorAll('.rf-route')) r.hidden = Number(r.dataset.rf) !== i;
+}
+$('route-flow').addEventListener('keydown', e => {
+  const t = e.target.closest('.rf-tab');
+  if (!t || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  const n = $('route-flow').querySelectorAll('.rf-tab').length;
+  showRouteTab((Number(t.dataset.rf) + (e.key === 'ArrowRight' ? 1 : n - 1)) % n, true);
+});
+
 $('route-flow').addEventListener('click', e => {
+  const rfTab = e.target.closest('.rf-tab');
+  if (rfTab && view) { showRouteTab(Number(rfTab.dataset.rf)); return; }
   // → class X: its tab in the Processor pane, at the class declaration.
   const proc = e.target.closest('a.rf-proc');
   if (proc && view) {

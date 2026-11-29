@@ -169,6 +169,10 @@ pre { margin: 0; overflow: auto; max-height: 75vh; background: var(--code-bg); f
 .subsubtab { padding: 5px 12px; font-size: 13px; }
 .ec-subsub > .card:first-child, .ec-slot > .pane:first-child { margin-top: 10px; }
 .ec-empty { margin: 14px 4px; }
+/* Route › Flow with several routes for the row: a tab per route (id and file). */
+.rf-tabs { margin: 0 0 12px; }
+.rf-tab code { font-size: 12px; }
+.rf-tab small { color: var(--muted); font-weight: 400; }
 /* The note shows only while its tab has nothing in it. */
 .ec-subsub:has(> .card:not([hidden])) > .ec-empty,
 .ec-subsub:has(> .ec-slot > .pane) > .ec-empty { display: none; }
