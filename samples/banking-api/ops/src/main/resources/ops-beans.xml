@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo beans of an "ops" module for StoryZLine: the class lives in the main module, not under ops/src/main/java. -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+
+    <bean id="opsFraudScore" class="com.base.processor.fraud.FraudScoreProcessor"/>
+</beans>

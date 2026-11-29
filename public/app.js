@@ -861,6 +861,7 @@ async function mapRoutes() {
   $('rm-state').className = 'state';
   rmRows = [];
   bmRows = [];
+  bmDone = false;
   $('bm-copy').hidden = true;
   $('bm-table').hidden = true;
   $('bm-state').textContent = 'reading…';
@@ -905,6 +906,7 @@ async function mapRoutes() {
   for (const r of rmRows) r.dup = r.from && seen.get(r.from) > 1;
   drawRouteTable(scan);
   drawBeanTable(scan, list.length - failed.length);
+  bmDone = true;
   saveBmIndex(scan, bmRows);
   const files = list.length - failed.length;
   const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
@@ -1002,6 +1004,8 @@ async function mapProcessors() {
     </tr>`).join('');
   $('pm-table').hidden = !pmRows.length;
   $('pm-copy').hidden = !pmRows.length;
+  // Bean Java files not in the repository may be found in this list: draw the Bean list again.
+  if (bmDone && repoScan === scan) drawBeanTable(scan);
   const components = pmRows.filter(r => r.component).length;
   const processors = pmRows.filter(r => r.processor).length;
   $('pm-state').textContent = `${pmRows.length} file${pmRows.length === 1 ? '' : 's'}, ${components} @Component, ${processors} Processor${processors === 1 ? '' : 's'}`;
@@ -1051,26 +1055,44 @@ $('bm-subtabs').addEventListener('keydown', e => {
 showBmSub(store.get('bmSub') || 'bean');
 
 // Each bean's Java file is worked out as for the Processor pane (the XML's module: before src/main,
-// then src/main/java and the package) and looked up in the scanned file list.
-function drawBeanTable(scan, filesRead) {
+// then src/main/java and the package) and looked up in the scanned file list. Not there: the class
+// is looked up in the Processor list (same package and class, else the only class of that name).
+let bmFilesRead = 0;
+let bmDone = false;  // the Bean list is complete (so it can be drawn again when the Processor list is)
+function drawBeanTable(scan, filesRead = bmFilesRead) {
+  bmFilesRead = filesRead;
   const have = new Set(scan.files);
   const inScan = p => !scan.folder || p.startsWith(scan.folder + '/');
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   bmRows.sort((a, b) => byText(a.id, b.id) || byText(a.file, b.file));
   const count = new Map();
   for (const r of bmRows) count.set(r.id, (count.get(r.id) || 0) + 1);
+  const procs = pmRows.filter(p => p.cls).map(p => ({ ...p, fqcn: p.pkg ? `${p.pkg}.${p.cls}` : p.cls }));
+  const cloud = Loc.isCloud(scan.cfg);
   for (const r of bmRows) {
     r.dup = count.get(r.id) > 1;
     r.java = Loc.javaPathFor(r.file, r.cls);
     r.found = r.java ? (have.has(r.java) ? 'yes' : inScan(r.java) ? 'no' : 'outside') : 'nopath';
+    r.via = '';
     try { r.javaUrl = r.java ? Loc.resolveLocation(r.java, scan.cfg).browseUrl : ''; } catch { r.javaUrl = ''; }
+    if (r.found === 'no') {
+      const simple = r.cls.split('.').pop().split('$')[0];
+      const sameName = procs.filter(p => p.cls === simple);
+      const p = procs.find(x => x.fqcn === r.cls.split('$')[0]) || (sameName.length === 1 ? sameName[0] : null);
+      if (p) {
+        r.found = 'yes';
+        r.via = p.fqcn === r.cls.split('$')[0] ? 'class' : 'name';
+        r.java = p.file;
+        r.javaUrl = `${p.browse}${p.line ? (cloud ? '#lines-' : '#') + p.line : ''}`;
+      }
+    }
   }
-  const cloud = Loc.isCloud(scan.cfg);
   $('bm-table').querySelector('tbody').innerHTML = bmRows.map(r => `
     <tr>
       <td><code>${esc(r.id)}</code>${r.dup ? ' <span class="pill dup" title="Another bean has the same id">duplicate</span>' : ''}</td>
       <td><code>${esc(r.cls)}</code></td>
-      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>`
+      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>` +
+          (r.via ? ` <span class="rf-tag" title="${r.via === 'class' ? 'Not at src/main/java in the module of the XML; found in the Processor list (same package and class)' : 'Found in the Processor list by class name only: the package differs'}">from Processor${r.via === 'name' ? ', by name' : ''}</span>` : '')
         : r.found === 'no' ? `<span class="rf-note bad" title="${esc(r.java)}">not in the repository</span>`
         : r.found === 'outside' ? `<span class="rf-note" title="${esc(r.java)}">outside the scanned folder</span>`
         : '<span class="rf-note">not a class name</span>'}</td>
@@ -1079,12 +1101,14 @@ function drawBeanTable(scan, filesRead) {
   $('bm-table').hidden = !bmRows.length;
   $('bm-copy').hidden = !bmRows.length;
   const missing = bmRows.filter(r => r.found === 'no').length;
+  const viaProc = bmRows.filter(r => r.via).length;
   const dups = new Set(bmRows.filter(r => r.dup).map(r => r.id)).size;
   $('bm-state').textContent = `${bmRows.length} bean${bmRows.length === 1 ? '' : 's'} in ${filesRead} file${filesRead === 1 ? '' : 's'}`;
   $('bm-state').className = 'state' + (bmRows.length && !missing ? ' ok' : '');
   const text = [
     !bmRows.length ? 'No <bean id="…" class="…"> in these XML files.' : '',
-    missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file at src/main/java/… in this repository (a library class, or another module).` : '',
+    viaProc ? `${viaProc} Java file${viaProc === 1 ? ' was' : 's were'} found through the Processor list (marked).` : '',
+    missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file at src/main/java/… in this repository, nor in the Processor list (a library class, or another module).` : '',
     dups ? `${dups} bean id${dups === 1 ? ' is' : 's are'} defined more than once (marked).` : '',
   ].filter(Boolean).join(' ');
   $('bm-note').textContent = text;
@@ -1093,7 +1117,8 @@ function drawBeanTable(scan, filesRead) {
 }
 
 $('bm-copy').addEventListener('click', async () => {
-  const text = [['Bean Id', 'Class', 'Java file', 'Found', 'Defined in', 'Line'], ...bmRows.map(r => [r.id, r.cls, r.java || '', r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+  const text = [['Bean Id', 'Class', 'Java file', 'Found', 'Defined in', 'Line'],
+    ...bmRows.map(r => [r.id, r.cls, r.java || '', r.via ? `via Processor (${r.via})` : r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${bmRows.length} beans copied (tab-separated, pastes into Excel).`);
