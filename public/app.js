@@ -646,6 +646,7 @@ $('repo-form').addEventListener('submit', async e => {
   drawRepoTree();
   mapEndpoints();
   mapRoutes();
+  mapProcessors();
 });
 
 // ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
@@ -934,6 +935,91 @@ function drawRouteTable(scan) {
 // ---- Repository tab: Bean Id -> class (and its Java file) in the same XML files as Routes ----
 
 let bmRows = [];
+
+// ---- Repository › Beans › Processor: package and @Component of the Java files under a "processor" folder ----
+
+let pmRows = [];
+let pmRun = 0;
+$('pm-folder').value = store.get('pmFolder') || 'processor';
+$('pm-folder').addEventListener('input', () => store.set('pmFolder', $('pm-folder').value.trim()));
+$('pm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapProcessors(); } });
+$('pm-go').addEventListener('click', () => mapProcessors());
+
+async function mapProcessors() {
+  if (!repoScan) return;
+  const scan = repoScan;
+  const run = ++pmRun;
+  const folder = $('pm-folder').value.trim() || 'processor';
+  const all = filesUnder(scan.files, folder, '.java');  // the folder and every folder under it
+  const list = all.slice(0, EP_MAX_FILES);
+  $('pm-copy').hidden = true;
+  $('pm-table').hidden = true;
+  $('pm-state').textContent = 'reading…';
+  $('pm-state').className = 'state';
+  pmRows = [];
+  const note = (text, bad = false) => { $('pm-note').textContent = text; $('pm-note').className = 'note' + (bad ? ' error' : ''); $('pm-note').hidden = !text; };
+  if (!list.length) {
+    $('pm-state').textContent = '';
+    note(`No .java file is under a folder named ${quoteNames(folder)} here. Change the folder name (several: separate with commas) and click Map processors.`);
+    return;
+  }
+  note('');
+  const conn = connection();
+  const failed = [];
+  let done = 0;
+  const queue = list.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const file = queue.shift();
+      const res = await fetchFile({ key: 'pm', label: 'Processor', url: file }, scan.cfg, conn);
+      if (run !== pmRun) return;
+      done++;
+      $('pm-state').textContent = `reading ${done} of ${list.length} files…`;
+      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
+      pmRows.push({ ...Java.classInfo(res.content), file, browse: res.loc.browseUrl });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  if (run !== pmRun) return;
+  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  pmRows.sort((a, b) => byText(a.pkg, b.pkg) || byText(a.cls || a.file, b.cls || b.file));
+  // The same component name on two classes: Spring would refuse to start.
+  const count = new Map();
+  for (const r of pmRows) if (r.component) count.set(r.component.name, (count.get(r.component.name) || 0) + 1);
+  for (const r of pmRows) r.dup = !!r.component && count.get(r.component.name) > 1;
+  const cloud = Loc.isCloud(scan.cfg);
+  $('pm-table').querySelector('tbody').innerHTML = pmRows.map(r => `
+    <tr>
+      <td><code>${esc(r.pkg) || '<span class="none">(no package)</span>'}</code></td>
+      <td>${r.cls ? `<code>${esc(r.cls)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}` : '<span class="none">—</span>'}</td>
+      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none">—</span>'}</td>
+      <td>${r.processor ? '✓' : '<span class="none">—</span>'}</td>
+      <td><a href="${esc(r.browse)}${r.line ? (cloud ? '#lines-' : '#') + r.line : ''}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
+    </tr>`).join('');
+  $('pm-table').hidden = !pmRows.length;
+  $('pm-copy').hidden = !pmRows.length;
+  const components = pmRows.filter(r => r.component).length;
+  const processors = pmRows.filter(r => r.processor).length;
+  $('pm-state').textContent = `${pmRows.length} file${pmRows.length === 1 ? '' : 's'}, ${components} @Component, ${processors} Processor${processors === 1 ? '' : 's'}`;
+  $('pm-state').className = 'state' + (pmRows.length ? ' ok' : '');
+  const dups = new Set(pmRows.filter(r => r.dup).map(r => r.component.name)).size;
+  note([
+    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    dups ? `${dups} component name${dups === 1 ? ' is' : 's are'} used by more than one class (marked).` : '',
+    failed.length ? `Not read: ${failed.join('; ')}` : '',
+  ].filter(Boolean).join(' '), failed.length > 0);
+}
+
+$('pm-copy').addEventListener('click', async () => {
+  const text = [['Package name', 'Class', 'Component', 'Default name', 'Camel Processor', 'File'],
+    ...pmRows.map(r => [r.pkg, r.cls, r.component ? r.component.name : '', r.component && !r.component.explicit ? 'yes' : '', r.processor ? 'yes' : '', r.file])].map(cols => cols.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setRepoStatus(`${pmRows.length} processors copied (tab-separated, pastes into Excel).`);
+  } catch {
+    setRepoStatus('Clipboard not available in this browser.', true);
+  }
+});
 
 // Beans sub-tab: sub-sub-tabs Processor and Bean (Bean has the list below). Remembered in this browser.
 const BM_SUBS = ['processor', 'bean'];

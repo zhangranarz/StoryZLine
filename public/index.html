@@ -199,8 +199,21 @@
           <button type="button" class="subtab subsubtab" role="tab" data-bmsub="bean" aria-controls="bm-bean" aria-selected="true" tabindex="0">Bean</button>
         </div>
         <div id="bm-processor" class="bm-sub" data-bmsub="processor" role="tabpanel" hidden>
-          <div class="card-title">Processor</div>
-          <p class="note">Not set up yet.</p>
+          <div class="card-title rf-title">Processor <span id="pm-state" class="state"></span>
+            <span class="rf-all">
+              <span class="ep-folder-label">Java files under folder</span>
+              <input id="pm-folder" aria-label="Folder names, separated by commas" title="Folder name; several: separate with commas" placeholder="processor" autocomplete="off">
+              <button id="pm-go" type="button">Map processors</button>
+              <button id="pm-copy" type="button" hidden>Copy</button>
+            </span>
+          </div>
+          <p id="pm-note" class="note" hidden></p>
+          <div class="table-wrap">
+            <table id="pm-table" hidden>
+              <thead><tr><th>Package name</th><th>Class</th><th>Component</th><th>Camel Processor</th><th>File</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
         <div id="bm-bean" class="bm-sub" data-bmsub="bean" role="tabpanel">
           <div class="card-title rf-title">Bean <span id="bm-state" class="state"></span>

@@ -1264,3 +1264,26 @@ test('routeBeans: the beans a route uses by name, at any depth, once each', () =
   const defs = Camel.parseBeans(sample('banking-api/src/main/resources/spring/refund-beans.xml'));
   assert.deepStrictEqual(defs.map(b => `${b.id}=${b.cls}`), ['refundLimitCheck=com.base.processor.RefundLimitCheck']);
 });
+
+test('Processor list: package, class, @Component and Camel Processor of the Java files under processor/', () => {
+  const { classInfo } = require('../public/shared/java');
+  const dir = path.join(SAMPLES, 'banking-api', 'src/main/java/com/base/processor');
+  const files = [];
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.java')) files.push(p); } };
+  walk(dir);
+  const rows = files.map(f => classInfo(fs.readFileSync(f, 'utf8')))
+    .map(i => `${i.pkg} ${i.cls} ${i.component ? i.component.name + (i.component.explicit ? '' : ' (default)') : '-'} ${i.processor ? 'Processor' : '-'}`)
+    .sort();
+  assert.deepStrictEqual(rows, [
+    'com.base.processor PaymentRequestCheck - Processor',
+    'com.base.processor RefundLimitCheck - Processor',
+    'com.base.processor ValidateSubmitProcessor - Processor',
+    'com.base.processor.fraud AmlCheckProcessor amlCheckProcessor (default) Processor',
+    'com.base.processor.fraud FraudRules - -',
+    'com.base.processor.fraud FraudScoreProcessor fraudScore Processor',
+  ]);
+  // value = "…", a fully qualified annotation, a commented-out one, and look-alike interfaces.
+  assert.deepStrictEqual(classInfo('package p;\n// @Component("old")\n@org.springframework.stereotype.Component(value = "x")\nclass A implements Serializable, org.apache.camel.Processor {}').component, { name: 'x', explicit: true });
+  assert.strictEqual(classInfo('package p;\nclass B implements ProcessorFactory, AsyncProcessorish {}').processor, false);
+  assert.deepStrictEqual(classInfo('// nothing here').cls, '');
+});

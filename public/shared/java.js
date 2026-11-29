@@ -619,7 +619,31 @@ function analyse(src, api) {
   };
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, normaliseApi, stripComments };
+// The facts of a Java file the Processor list shows: { pkg, cls, kind, line, component, processor }.
+//   pkg: from "package a.b;"; cls/kind/line: the first class, interface, enum or record;
+//   component: { name, explicit } from @Component("name") / @Component(value = "name"), or Spring's
+//   default name (the class name, first letter lower case) for a bare @Component; null without one;
+//   processor: true when the class implements (Camel) Processor.
+function classInfo(src) {
+  const text = stripComments(String(src || ''));
+  const pkg = (text.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1] || '';
+  const decl = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/.exec(text);
+  if (!decl) return { pkg, cls: '', kind: '', line: 0, component: null, processor: false };
+  const line = text.slice(0, decl.index).split('\n').length;
+  const head = text.slice(0, decl.index);
+  const ann = [...head.matchAll(/@(?:org\.springframework\.stereotype\.)?Component\b(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\))?/g)].pop();
+  const cls = decl[2];
+  const component = ann
+    ? (ann[1] ? { name: ann[1], explicit: true } : { name: cls.charAt(0).toLowerCase() + cls.slice(1), explicit: false })
+    : null;
+  // The class header up to its body: "class X extends Y implements A, org.apache.camel.Processor {".
+  const header = text.slice(decl.index, text.indexOf('{', decl.index) < 0 ? undefined : text.indexOf('{', decl.index));
+  const impl = (header.match(/\bimplements\s+([\s\S]*)$/) || [])[1] || '';
+  const processor = /(^|[\s,.])Processor(\s*<[^>]*>)?\s*(,|$)/.test(impl.replace(/\s+/g, ' ').trim());
+  return { pkg, cls, kind: decl[1], line, component, processor };
+}
+
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, normaliseApi, stripComments, classInfo };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();
