@@ -1257,11 +1257,36 @@ function applyRoutes(methodNames, project, repo, replace = true) {
     `<div class="find-route">${refLine}${missing}</div>`;
 }
 
+// The message under API (Find Endpoint, and what Pull added): a heading line with the gist of each
+// part, and Expand / Hide for the whole text. Hidden at first, then as the user last left it;
+// problems (bad) and choices to make (a table) always open.
+let findOpen = false;
+function showFindResult(html, bad = false) {
+  const out = $('find-ep-result');
+  const body = document.createElement('div');
+  body.innerHTML = html;
+  // The gist of a part: its first sentence or clause ("Found /x (GET)", "Route: 4 Endpoint Files filled in …").
+  const gist = text => {
+    const t = text.replace(/\s+/g, ' ').trim();
+    const m = t.match(/^((?:Route|Reference):\s*)?(.*?)(?::\s|;\s|\.(?:\s|$)|$)/);
+    return ((m[1] || '') + m[2]).replace(/, the .*$/, '').slice(0, 140);
+  };
+  const blocks = [...body.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('find-route')));
+  const lead = blocks.map(n => n.textContent).join('');
+  const parts = [lead, ...[...body.querySelectorAll('.find-route')].map(d => d.textContent)].filter(t => t.trim()).map(gist);
+  const open = bad || !!body.querySelector('table') || findOpen;
+  out.innerHTML = `<details${open ? ' open' : ''}><summary><span class="find-gist">${esc(parts.join(' · '))}</span> <span class="rf-toggle" aria-hidden="true"></span></summary><div class="find-body">${html}</div></details>`;
+  out.className = 'find-result' + (bad ? ' bad' : '');
+  out.hidden = false;
+}
+$('find-ep-result').addEventListener('toggle', e => {
+  if (e.target.tagName === 'DETAILS' && !$('find-ep-result').classList.contains('bad') && !e.target.querySelector('table')) findOpen = e.target.open;
+}, true);
+
 // Searches, then: one Endpoint file -> fills the Endpoint box (true); several -> a list to pick from;
 // none, or no index -> says so. auto: called by Pull with an empty Endpoint File.
 function findEndpoint(auto = false) {
-  const out = $('find-ep-result');
-  const show = (html, bad = false) => { out.innerHTML = html; out.className = 'find-result' + (bad ? ' bad' : ''); out.hidden = false; };
+  const show = showFindResult;
   const api = $('api').value.trim();
   if (!api) { show('Type the API first.', true); return false; }
   const indexes = epIndexes($('conn-url').value);
@@ -1305,8 +1330,7 @@ $('find-ep-result').addEventListener('click', e => {
   const m = findMatches[Number(b.dataset.i)];
   fillEndpointBox(m.project, m.repo, m.file);
   const routes = applyRoutes([m.method], m.project, m.repo);
-  $('find-ep-result').innerHTML = `Using <b>${esc(m.cls)}.${esc(m.method)}()</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>. The Endpoint box is filled in; Pull from Bitbucket when ready.${routes}`;
-  $('find-ep-result').className = 'find-result';
+  showFindResult(`Using <b>${esc(m.cls)}.${esc(m.method)}()</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>. The Endpoint box is filled in; Pull from Bitbucket when ready.${routes}`);
   $('files-section').open = true;
 });
 // A new API: the last result no longer applies.
@@ -1355,7 +1379,7 @@ $('form').addEventListener('submit', async e => {
     const best = hits.filter(m => m.match === (hits.find(h => h.match === 'exact') ? 'exact' : 'suffix'));
     if (best.length) {
       const routes = applyRoutes(best.map(m => m.method), best[0].project, best[0].repo);
-      if (routes) { $('find-ep-result').innerHTML = routes; $('find-ep-result').className = 'find-result'; $('find-ep-result').hidden = false; }
+      if (routes) showFindResult(routes);
     }
   }
   const chosen = parts.flatMap(p => p.fileUrls()).filter(c => c.part.key !== 'repoScan');
@@ -1411,9 +1435,7 @@ $('form').addEventListener('submit', async e => {
     // Routes index; each route file reached that is not pulled yet is added as a Reference File and pulled.
     const refNote = await addCalledRouteFiles(results, apiPath, conn);
     if (refNote) {
-      $('find-ep-result').innerHTML = refNote.html;
-      $('find-ep-result').className = 'find-result' + (refNote.bad ? ' bad' : '');
-      $('find-ep-result').hidden = false;
+      showFindResult(refNote.html, refNote.bad);
     }
 
     // Second round: the Command classes named by the Controller methods' @CommandHandler, in the

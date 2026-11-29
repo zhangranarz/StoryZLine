@@ -90,6 +90,14 @@ button:disabled { opacity: .6; cursor: wait; }
 .find-result table { margin-top: 6px; }
 .find-result .find-use { padding: 3px 10px; font-size: 12px; }
 .find-route { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+/* The message collapses to its heading line (the gist of each part) with Expand / Hide. */
+.find-result > details > summary { cursor: pointer; list-style: none; }
+.find-result > details > summary::-webkit-details-marker { display: none; }
+.find-result > details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.find-result > details > summary:hover .rf-toggle { color: var(--accent); border-color: var(--accent); }
+.find-result > details:not([open]) > summary .rf-toggle::after { content: "Expand"; }
+.find-gist { font-weight: 600; }
+.find-result > details[open] > .find-body { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
 #ep-folder, #rm-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
