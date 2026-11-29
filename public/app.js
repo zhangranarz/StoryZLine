@@ -780,6 +780,29 @@ function saveBmIndex(scan, rows) {
 }
 const bmIndexes = baseUrl => savedIndexes('storyzline.' + bmIndexKey(baseUrl, '', '').slice(0, -1));
 
+// The Processor list's @Component classes, saved the same way (Components index): the Route flow
+// looks a bean name up here when no pulled XML file defines it.
+const pmIndexKey = (baseUrl, project, repo) => 'pm' + epIndexKey(baseUrl, project, repo).slice(2);
+function savePmIndex(scan, rows) {
+  const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(),
+    rows: rows.filter(r => r.component && r.cls).map(r => ({ name: r.component.name, explicit: r.component.explicit, cls: r.pkg ? `${r.pkg}.${r.cls}` : r.cls, file: r.file, line: r.line })) };
+  store.set(pmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+}
+const pmIndexes = baseUrl => savedIndexes('storyzline.' + pmIndexKey(baseUrl, '', '').slice(0, -1));
+
+// A bean name as a @Component from the Components index: the Route file's repository first.
+function componentDef(name, routeFile, line) {
+  if (!name) return null;
+  const host = view.routeFiles[routeFile];
+  const ixs = pmIndexes($('conn-url').value);
+  const mine = host && host.loc ? ixs.filter(x => x.project === host.loc.project && x.repo === host.loc.repo) : [];
+  for (const ix of [...mine, ...ixs.filter(x => !mine.includes(x))]) {
+    const c = ix.rows.find(r => r.name === name);
+    if (c) return { id: name, cls: c.cls, file: routeFile, line, component: true, javaFile: c.file, project: ix.project, repo: ix.repo };
+  }
+  return null;
+}
+
 // Every saved index for a Bitbucket URL.
 function epIndexes(baseUrl) {
   return savedIndexes('storyzline.' + epIndexKey(baseUrl, '', '').slice(0, -1));
@@ -1002,6 +1025,7 @@ async function mapProcessors() {
       <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
       <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
     </tr>`).join('');
+  savePmIndex(scan, pmRows);
   $('pm-table').hidden = !pmRows.length;
   $('pm-copy').hidden = !pmRows.length;
   // Bean Java files not in the repository may be found in this list: draw the Bean list again.
@@ -1850,18 +1874,20 @@ function select(i) {
 // The Processor of a bean definition: its Java file, worked out from the XML file that defines the
 // bean (same module, project and repository) and pulled once. A file already pulled (e.g. the
 // Controller) is linked to its own pane instead.
+// A def from the Components index (def.component) already knows its Java file and repository.
 function procFor(def, method) {
   const host = view.routeFiles[def.file];
   const simple = def.cls.split('.').pop().split('$')[0];
-  const path = host && host.loc ? Loc.javaPathFor(host.loc.path, def.cls) : null;
-  const key = path ? `${host.loc.project}/${host.loc.repo}/${path}` : `class:${def.cls}`;
+  const where = def.component ? { project: def.project, repo: def.repo, ref: host && host.loc ? host.loc.ref : '' } : host && host.loc ? host.loc : null;
+  const path = def.component ? def.javaFile : host && host.loc ? Loc.javaPathFor(host.loc.path, def.cls) : null;
+  const key = path ? `${where.project}/${where.repo}/${path}` : `class:${def.cls}`;
   let p = view.procs.get(key);
   if (!p) {
     p = { key, cls: def.cls, simple, path, def, methods: new Set(), state: path ? 'loading' : 'nopath' };
-    const same = path && Object.entries(view.files).find(([, f]) => f && f.loc && f.loc.path === path && f.loc.repo === host.loc.repo);
+    const same = path && Object.entries(view.files).find(([, f]) => f && f.loc && f.loc.path === path && f.loc.repo === where.repo);
     if (same) { p.pane = same[0]; p.state = 'pane'; }
     view.procs.set(key, p);
-    if (p.state === 'loading') loadProc(p, host.loc);
+    if (p.state === 'loading') loadProc(p, where);
   }
   p.methods.add(method || 'process');
   return p;
@@ -1915,12 +1941,13 @@ function drawRouteFlow() {
     const r = Camel.beanRef(s);
     const methodLink = link(s.bean);
     if (!r) return methodLink;
-    const def = r.cls ? { id: r.cls, cls: r.cls, file: s.file, line: s.line } : view.beans.get(r.name);
+    // No <bean id> in the pulled files: a @Component of that name from the Repository tab's Components index.
+    const def = r.cls ? { id: r.cls, cls: r.cls, file: s.file, line: s.line } : view.beans.get(r.name) || componentDef(r.name, s.file, s.line);
     const uri = r.cls ? `class:${r.cls}` : `bean:${r.name}`;
     if (!def) {
       if (methodLink) return methodLink;  // e.g. a Controller found by its method's name
       if (!refs.has(uri)) refs.set(uri, { uri, kind: 'bean', from: s, hit: null, missing: true });
-      return ` <span class="rf-note bad">no &lt;bean id="${esc(r.name)}" class="…"&gt; in the pulled files</span>`;
+      return ` <span class="rf-note bad">no &lt;bean id="${esc(r.name)}" class="…"&gt; in the pulled files, nor a @Component of that name in the Components index</span>`;
     }
     const p = procFor(def, r.method);
     if (!refs.has(uri) || refs.get(uri).missing) refs.set(uri, { uri, kind: 'bean', from: s, hit: { ...def, p }, missing: p.state === 'error' || p.state === 'nopath' });
@@ -1993,8 +2020,8 @@ function referenceCheck(refs, at, how) {
         : p.state === 'pane' ? ` <span class="rf-tag">${esc(p.pane)}</span>`
         : p.state === 'error' ? ` <span class="rf-note bad">Java file not found: ${esc(p.path)}</span>`
         : ' <span class="rf-note bad">can\'t tell where its Java file is</span>';
-      where = h ? `class <code>${esc(h.cls)}</code>${h.id !== h.cls ? ` (&lt;bean&gt; ${at(h.file, h.line)})` : ''}${file}`
-        : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files</span>';
+      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ' <span class="rf-tag" title="From Repository › Components › Processor">@Component</span>' : h.id !== h.cls ? ` (&lt;bean&gt; ${at(h.file, h.line)})` : ''}${file}`
+        : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files, nor a @Component of that name</span>';
     } else {
       where = h ? `route <code>${esc(h.id || '')}</code> ${at(h.file, h.line)}${how(h) ? ` <span class="rf-tag">${esc(how(h))}</span>` : ''}` : '<span class="rf-note bad">not found</span>';
     }
@@ -2339,7 +2366,8 @@ function drawPane(key) {
 function procMessage(p, found) {
   const host = view.routeFiles[p.def.file];
   const where = host && host.loc ? `${host.loc.path.split('/').pop()}:${p.def.line}` : `line ${p.def.line}`;
-  const from = p.def.id !== p.cls ? `From <bean id="${p.def.id}"> in ${where}` : `Named in ${where}`;
+  const from = p.def.component ? `From @Component("${p.def.id}") (Repository › Components › Processor), used in ${where}`
+    : p.def.id !== p.cls ? `From <bean id="${p.def.id}"> in ${where}` : `Named in ${where}`;
   const methods = [...p.methods].map(m => `${m}()`).join(', ');
   return `${from}: class ${p.cls}. ${found ? `Showing the class line and ${methods}.` : `No ${methods} in it: showing the whole file.`}`;
 }
