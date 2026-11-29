@@ -1606,10 +1606,10 @@ function render(results, apiPath, handlers = {}) {
   select(0);
 }
 
-// ---- eComm results in sub-tabs: Process (Process, Flow), Route (Route flow, Route file, Processor),
+// ---- eComm results in sub-tabs: Process (Diagram, Flow), Route (Route flow, Route file, Processor),
 // Endpoint, APIController (API, Controller, Command). The choices are remembered in this browser. ----
 
-const EC_SUBS = { process: ['process', 'flow'], route: ['routeflow', 'routefile', 'processor'], endpoint: ['endpoint'], apictl: ['api', 'controller', 'command'] };
+const EC_SUBS = { process: ['diagram', 'flow'], route: ['routeflow', 'routefile', 'processor'], endpoint: ['endpoint'], apictl: ['api', 'controller', 'command'] };
 // Where each code pane is: [sub-tab, sub-sub-tab].
 const PANE_TAB = { route: ['route', 'routefile'], processor: ['route', 'processor'], endpoint: ['endpoint', 'endpoint'], api: ['apictl', 'api'], controller: ['apictl', 'controller'], command: ['apictl', 'command'] };
 
