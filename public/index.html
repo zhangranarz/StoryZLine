@@ -80,7 +80,15 @@
           <span id="repo-status" role="status"></span>
         </div>
       </form>
-      <section id="repo-result" class="card" hidden>
+      <!-- After a Pull: one sub-tab each for Folders, Endpoints, Routes and Beans (only the chosen one shows) -->
+      <div id="repo-subs" hidden>
+        <div id="repo-subtabs" class="subtabs" role="tablist" aria-label="Repository results">
+          <button type="button" class="subtab" role="tab" id="sub-folders" data-sub="folders" aria-controls="repo-result" aria-selected="false" tabindex="-1">Folders <span class="subtab-count" id="sub-folders-count"></span></button>
+          <button type="button" class="subtab" role="tab" id="sub-endpoints" data-sub="endpoints" aria-controls="ep-result" aria-selected="false" tabindex="-1">Endpoints <span class="subtab-count" id="sub-endpoints-count"></span></button>
+          <button type="button" class="subtab" role="tab" id="sub-routes" data-sub="routes" aria-controls="rm-result" aria-selected="false" tabindex="-1">Routes <span class="subtab-count" id="sub-routes-count"></span></button>
+          <button type="button" class="subtab" role="tab" id="sub-beans" data-sub="beans" aria-controls="bm-result" aria-selected="false" tabindex="-1">Beans <span class="subtab-count" id="sub-beans-count"></span></button>
+        </div>
+      <section id="repo-result" class="card repo-sub" data-sub="folders" role="tabpanel" aria-labelledby="sub-folders">
         <div class="card-title rf-title">Folders <span id="repo-state" class="state"></span>
           <span class="rf-all">
             <input id="repo-filter" type="search" placeholder="Filter file names" aria-label="Filter file names" autocomplete="off">
@@ -90,7 +98,7 @@
         </div>
         <div id="repo-tree" class="repo-tree"></div>
       </section>
-      <section id="ep-result" class="card" hidden>
+      <section id="ep-result" class="card repo-sub" data-sub="endpoints" role="tabpanel" aria-labelledby="sub-endpoints">
         <div class="card-title rf-title">Endpoints <span id="ep-state" class="state"></span>
           <span class="rf-all">
             <span class="ep-folder-label">Java files under folder</span>
@@ -107,7 +115,7 @@
           </table>
         </div>
       </section>
-      <section id="rm-result" class="card" hidden>
+      <section id="rm-result" class="card repo-sub" data-sub="routes" role="tabpanel" aria-labelledby="sub-routes">
         <div class="card-title rf-title">Routes <span id="rm-state" class="state"></span>
           <span class="rf-all">
             <span class="ep-folder-label">XML files under folders</span>
@@ -124,7 +132,7 @@
           </table>
         </div>
       </section>
-      <section id="bm-result" class="card" hidden>
+      <section id="bm-result" class="card repo-sub" data-sub="beans" role="tabpanel" aria-labelledby="sub-beans">
         <div class="card-title rf-title">Beans <span id="bm-state" class="state"></span>
           <span class="rf-all">
             <span id="bm-from" class="ep-folder-label">from the XML files under routes, resources</span>
@@ -139,6 +147,7 @@
           </table>
         </div>
       </section>
+      </div>
     </section>
 
     <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>

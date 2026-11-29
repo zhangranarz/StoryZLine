@@ -551,6 +551,42 @@ $('pick-clear').addEventListener('click', () => {
 
 // ---- Repository tab: list every file of a repository and show its folders ----
 
+// The results in sub-tabs (Folders, Endpoints, Routes, Beans): one shows at a time; the choice is
+// remembered in this browser. Each sub-tab shows its count, taken from its card's state line.
+const REPO_SUBS = ['folders', 'endpoints', 'routes', 'beans'];
+function showRepoSub(name, focus = false) {
+  if (!REPO_SUBS.includes(name)) name = 'folders';
+  for (const k of REPO_SUBS) {
+    const on = k === name;
+    $('sub-' + k).setAttribute('aria-selected', String(on));
+    $('sub-' + k).tabIndex = on ? 0 : -1;
+  }
+  for (const card of document.querySelectorAll('#repo-subs .repo-sub')) card.hidden = card.dataset.sub !== name;
+  store.set('repoSub', name);
+  if (focus) $('sub-' + name).focus();
+}
+$('repo-subtabs').addEventListener('click', e => {
+  const b = e.target.closest('.subtab');
+  if (b) showRepoSub(b.dataset.sub);
+});
+$('repo-subtabs').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const now = REPO_SUBS.findIndex(k => $('sub-' + k).getAttribute('aria-selected') === 'true');
+  showRepoSub(REPO_SUBS[(now + (e.key === 'ArrowRight' ? 1 : REPO_SUBS.length - 1)) % REPO_SUBS.length], true);
+});
+// The count on each sub-tab follows its card's state line ("17 files, …", "reading 2 of 6 files…").
+for (const [k, id] of [['folders', 'repo-state'], ['endpoints', 'ep-state'], ['routes', 'rm-state'], ['beans', 'bm-state']]) {
+  const update = () => {
+    const text = $(id).textContent;
+    const n = /reading/.test(text) ? '…' : ((text.match(/\d[\d,]*/) || [''])[0]);
+    $(`sub-${k}-count`).textContent = n;
+    $(`sub-${k}-count`).hidden = !n;
+  };
+  new MutationObserver(update).observe($(id), { childList: true, characterData: true, subtree: true });
+  update();
+}
+
 const repoBox = parts.find(p => p.key === 'repoScan');
 repoBox.$('path').placeholder = 'optional: a folder, e.g. src/main';
 let repoScan = null;  // { project, repo, folder, files: [paths], cfg }
@@ -605,7 +641,8 @@ $('repo-form').addEventListener('submit', async e => {
   repoScan = { project, repo, folder, files, cfg, open: new Set() };
   const capped = files.length >= MAX_REPO_FILES;
   setRepoStatus(`Scanned ${where}: ${files.length} file${files.length === 1 ? '' : 's'}${capped ? ` (stopped at ${MAX_REPO_FILES}; scan a folder with Path)` : ''}.`, capped);
-  $('repo-result').hidden = false;
+  $('repo-subs').hidden = false;
+  showRepoSub(store.get('repoSub') || 'folders');
   drawRepoTree();
   mapEndpoints();
   mapRoutes();
@@ -643,7 +680,6 @@ async function mapEndpoints() {
   const folder = $('ep-folder').value.trim() || 'endpoint';
   const all = endpointFiles(scan.files, folder);
   const list = all.slice(0, EP_MAX_FILES);
-  $('ep-result').hidden = false;
   $('ep-copy').hidden = true;
   $('ep-table').hidden = true;
   $('ep-state').textContent = 'reading…';
@@ -818,14 +854,12 @@ async function mapRoutes() {
   $('bm-from').textContent = `from the XML files under ${folderNames(folder).join(', ')} (as Routes)`;
   const all = filesUnder(scan.files, folder, '.xml');
   const list = all.slice(0, EP_MAX_FILES);
-  $('rm-result').hidden = false;
   $('rm-copy').hidden = true;
   $('rm-table').hidden = true;
   $('rm-state').textContent = 'reading…';
   $('rm-state').className = 'state';
   rmRows = [];
   bmRows = [];
-  $('bm-result').hidden = false;
   $('bm-copy').hidden = true;
   $('bm-table').hidden = true;
   $('bm-state').textContent = 'reading…';
