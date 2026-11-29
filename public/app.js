@@ -935,6 +935,31 @@ function drawRouteTable(scan) {
 
 let bmRows = [];
 
+// Beans sub-tab: sub-sub-tabs Processor and Bean (Bean has the list below). Remembered in this browser.
+const BM_SUBS = ['processor', 'bean'];
+function showBmSub(name, focus = false) {
+  if (!BM_SUBS.includes(name)) name = 'bean';
+  for (const b of document.querySelectorAll('#bm-subtabs [data-bmsub]')) {
+    const on = b.dataset.bmsub === name;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  }
+  for (const p of document.querySelectorAll('#bm-result .bm-sub')) p.hidden = p.dataset.bmsub !== name;
+  store.set('bmSub', name);
+}
+$('bm-subtabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-bmsub]');
+  if (b) showBmSub(b.dataset.bmsub);
+});
+$('bm-subtabs').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  e.preventDefault();
+  const now = BM_SUBS.findIndex(k => document.querySelector(`#bm-subtabs [data-bmsub="${k}"]`).getAttribute('aria-selected') === 'true');
+  showBmSub(BM_SUBS[(now + 1) % BM_SUBS.length], true);
+});
+showBmSub(store.get('bmSub') || 'bean');
+
 // Each bean's Java file is worked out as for the Processor pane (the XML's module: before src/main,
 // then src/main/java and the package) and looked up in the scanned file list.
 function drawBeanTable(scan, filesRead) {

@@ -172,6 +172,7 @@ pre { margin: 0; overflow: auto; max-height: 75vh; background: var(--code-bg); f
 .subtab-count { min-width: 20px; padding: 0 6px; border-radius: 9px; background: var(--border); color: var(--text); font: 600 11px/18px system-ui, sans-serif; text-align: center; }
 .subtab[aria-selected="true"] .subtab-count { background: var(--accent); color: var(--accent-text); }
 #repo-subs .repo-sub { margin-top: 0; border-top: none; border-radius: 0 0 10px 10px; }
+.bm-subtabs { margin: 0 0 12px; }
 /* eComm results: sub-tabs, and inside some of them a second, smaller row of sub-sub-tabs. */
 .subsubtabs { margin-top: 10px; padding: 0 4px; }
 .subsubtab { padding: 5px 12px; font-size: 13px; }

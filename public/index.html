@@ -193,18 +193,29 @@
         </div>
       </section>
       <section id="bm-result" class="card repo-sub" data-sub="beans" role="tabpanel" aria-labelledby="sub-beans">
-        <div class="card-title rf-title">Beans <span id="bm-state" class="state"></span>
-          <span class="rf-all">
-            <span id="bm-from" class="ep-folder-label">from the XML files under routes, resources</span>
-            <button id="bm-copy" type="button" hidden>Copy</button>
-          </span>
+        <!-- Sub-sub-tabs: Processor, and Bean (the bean id -> class -> Java file list) -->
+        <div id="bm-subtabs" class="subtabs subsubtabs bm-subtabs" role="tablist" aria-label="Beans">
+          <button type="button" class="subtab subsubtab" role="tab" data-bmsub="processor" aria-controls="bm-processor" aria-selected="false" tabindex="-1">Processor</button>
+          <button type="button" class="subtab subsubtab" role="tab" data-bmsub="bean" aria-controls="bm-bean" aria-selected="true" tabindex="0">Bean</button>
         </div>
-        <p id="bm-note" class="note" hidden></p>
-        <div class="table-wrap">
-          <table id="bm-table" hidden>
-            <thead><tr><th>Bean Id</th><th>Class</th><th>Java file</th><th>Defined in</th></tr></thead>
-            <tbody></tbody>
-          </table>
+        <div id="bm-processor" class="bm-sub" data-bmsub="processor" role="tabpanel" hidden>
+          <div class="card-title">Processor</div>
+          <p class="note">Not set up yet.</p>
+        </div>
+        <div id="bm-bean" class="bm-sub" data-bmsub="bean" role="tabpanel">
+          <div class="card-title rf-title">Bean <span id="bm-state" class="state"></span>
+            <span class="rf-all">
+              <span id="bm-from" class="ep-folder-label">from the XML files under routes, resources</span>
+              <button id="bm-copy" type="button" hidden>Copy</button>
+            </span>
+          </div>
+          <p id="bm-note" class="note" hidden></p>
+          <div class="table-wrap">
+            <table id="bm-table" hidden>
+              <thead><tr><th>Bean Id</th><th>Class</th><th>Java file</th><th>Defined in</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
         </div>
       </section>
       </div>
