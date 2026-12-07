@@ -456,7 +456,8 @@ test('demo files give the results listed in samples/README.md', () => {
 
   const list = toEntries(readCsv(sample('demo-list.csv'))).entries;
   assert.deepStrictEqual(list.map(e => `${e.baseUrl} ${e.project}/${e.repo}`),
-    ['http://127.0.0.1:5199 DEMO/ecomm-services', 'http://127.0.0.1:5199 DEMO/enterprise-services', 'http://127.0.0.1:5199 DEMO/banking-api']);
+    ['http://127.0.0.1:5199 DEMO/ecomm-services', 'http://127.0.0.1:5199 DEMO/enterprise-services', 'http://127.0.0.1:5199 DEMO/banking-api',
+      'http://127.0.0.1:5199 DEMO/spl-core', 'http://127.0.0.1:5199 DEMO/spl-payments']);
 });
 
 test('mock Bitbucket serves the demo files through server.py', { skip: !python && 'Python 3.7+ not available' }, async () => {
@@ -1604,4 +1605,62 @@ test('routes of several releases: newest first by number, the latest marked', ()
   assert.deepStrictEqual(sort(['R1.1_b', 'R1.1_a']), ['R1.1_b', 'R1.1_a']);
   assert.deepStrictEqual(sort(['R1.1_b']), ['R1.1_b']);
   assert.deepStrictEqual(sort([]), []);
+});
+
+test('a repository and its base: names, family, files together, what overrides what', () => {
+  const F = require('../public/shared/family');
+  assert.deepStrictEqual(F.parseRepo('spl-core', 'P'), { project: 'P', repo: 'spl-core' });
+  assert.deepStrictEqual(F.parseRepo(' CORE / spl-core/ ', 'P'), { project: 'CORE', repo: 'spl-core' });
+  assert.strictEqual(F.parseRepo('', 'P'), null);
+  assert.strictEqual(F.parseRepo('a/b/c', 'P'), null);
+
+  const bases = { 'P/pay': 'P/common', 'P/common': 'P/core', 'P/x': 'P/y', 'P/y': 'P/x' };
+  const baseOf = r => F.parseRepo(bases[F.nameOf(r)], '');
+  const names = repo => F.familyOf({ project: 'P', repo }, baseOf).map(r => r.repo);
+  assert.deepStrictEqual([names('pay'), names('core'), names('x')], [['pay', 'common', 'core'], ['core'], ['x', 'y']]);
+
+  const home = { project: 'P', repo: 'pay' }, core = { project: '~me', repo: 'core' };
+  const named = F.nameFrom(home, core, 'src/A.java');
+  assert.deepStrictEqual(F.locate(named, home), { ...core, path: 'src/A.java' });
+  assert.deepStrictEqual(F.locate(F.nameFrom(home, home, 'src/A.java'), home), { ...home, path: 'src/A.java' });
+
+  // The class both have is only there once; test classes and other files do not replace anything.
+  const files = F.mergeFiles([
+    { ...home, files: ['app/src/main/java/a/Limit.java', 'src/test/java/a/Audit.java', 'src/main/resources/r.xml'] },
+    { ...core, files: ['src/main/java/a/Limit.java', 'src/main/java/a/Audit.java', 'src/main/resources/r.xml'] },
+  ]);
+  assert.deepStrictEqual(files.slice(3).map(f => F.locate(f, home).path), ['src/main/java/a/Audit.java', 'src/main/resources/r.xml']);
+
+  const rows = F.markOverrides([
+    { id: 'v', froms: ['direct:v'], level: 0 }, { id: 'v2', froms: ['direct:v?x=1'], level: 1 }, { id: 'a', froms: ['direct:a'], level: 1 }, { id: 'v', from: 'direct:z', level: 2 },
+  ], F.routeKeys);
+  assert.deepStrictEqual(rows.map(r => [r.overridden, r.overrides]), [[false, [1, 2]], [true, []], [false, []], [true, []]]);
+  const eps = F.markOverrides([{ methods: 'GET', path: '/a/{id}', level: 0 }, { methods: 'GET, POST', path: '/a/{key}', level: 1 }, { methods: 'POST', path: '/b', level: 1 }], F.endpointKeys);
+  assert.deepStrictEqual(eps.map(r => r.overridden), [false, true, false]);
+});
+
+test('demo spl-payments extends spl-core: paths, API, Controller and Processors found across both', async () => {
+  const F = require('../public/shared/family');
+  const { createMapper } = require('../public/shared/mappings');
+  const { javaFinder } = require('../public/shared/location');
+  const list = repo => {
+    const root = path.join(SAMPLES, repo), out = [];
+    const walk = d => { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) (e.isDirectory() ? walk : x => out.push(x))(d ? d + '/' + e.name : e.name); };
+    walk('');
+    return { project: 'DEMO', repo, files: out };
+  };
+  const family = [list('spl-payments'), list('spl-core')];
+  const read = async f => { const w = F.locate(f, family[0]); return fs.readFileSync(path.join(SAMPLES, w.repo, w.path), 'utf8'); };
+  const files = F.mergeFiles(family);
+  const ep = 'src/main/java/com/spl/pay/endpoint/SplPaymentEndpoint.java';
+  const alone = createMapper({ files: family[0].files, read }), both = createMapper({ files, read });
+  assert.deepStrictEqual((await alone.rowsOf(ep)).rows.map(r => r.path.includes('$' + '{')), [true]);
+  assert.deepStrictEqual((await both.rowsOf(ep)).rows.map(r => r.path), ['/spl/payments/submit']);
+  const found = await both.behindEndpoint(ep, ['submitPayment']);
+  assert.deepStrictEqual([found.api, found.controller].map(x => F.locate(x.path, family[0])).map(w => w.repo + ' ' + w.path.split('/').pop()), ['spl-core SubmitApi.java', 'spl-payments SubmitController.java']);
+  const fee = family[0].files.find(p => p.endsWith('PaymentFeeProcessor.java'));
+  assert.deepStrictEqual([(await alone.componentsOf(fee))[0].processor, (await both.componentsOf(fee))[0].processor], [false, true]);
+  // The bean is defined in spl-core; its class is the one of spl-payments.
+  const xml = files.find(p => p.endsWith('core-beans.xml'));
+  assert.strictEqual(F.locate(javaFinder(files)(xml, 'com.spl.core.processor.LimitProcessor').path, family[0]).repo, 'spl-payments');
 });

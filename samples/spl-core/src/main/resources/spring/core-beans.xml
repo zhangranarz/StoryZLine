@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo beans of spl-core for StoryZLine: invented, not a real application's. -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+    <bean id="limitCheck" class="com.spl.core.processor.LimitProcessor"/>
+</beans>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo base routes of spl-core for StoryZLine: invented, not a real application's. -->
+<routes xmlns="http://camel.apache.org/schema/spring">
+
+    <route id="spl.audit">
+        <from uri="direct:spl.audit"/>
+        <to uri="bean:splAudit"/>
+    </route>
+
+    <route id="spl.validate">
+        <from uri="direct:spl.validate"/>
+        <log message="default validation"/>
+        <to uri="direct:spl.audit"/>
+    </route>
+</routes>

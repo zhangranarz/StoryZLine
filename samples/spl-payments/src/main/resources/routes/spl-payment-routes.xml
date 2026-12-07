@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo routes of spl-payments for StoryZLine: invented, not a real application's. -->
+<routes xmlns="http://camel.apache.org/schema/spring">
+
+    <route id="pay.submit">
+        <from uri="direct:pay_submitPayment"/>
+        <to uri="direct:spl.validate"/>
+        <process ref="limitCheck"/>
+        <to uri="bean:paymentFee"/>
+        <to uri="direct:spl.audit"/>
+    </route>
+</routes>

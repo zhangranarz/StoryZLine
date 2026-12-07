@@ -104,6 +104,17 @@ The Routes index also records which other routes each route calls (`<to uri="dir
 
 **Pull from Bitbucket** does the same with the files it has just pulled, however the Route box was filled in (by hand, with a pattern, or by Find Endpoint): it reads the routes of the API's Endpoint method(s) (`…_method`) in the pulled Endpoint Files, follows their `direct:`/`seda:`/`vm:` calls through the pulled files and the Routes index, and **adds** each route file reached that is not pulled yet as a Reference File (your Reference Files stay) and pulls it in the same run, so it is in the Route flow and the Route pane at once. Calls it cannot find are named, with a hint to scan the repository (Routes) in the Repository tab.
 
+### A repository that extends another one
+
+When e.g. `spl-payments` is built on `spl-core`, pick `spl-payments` in the Repository tab and type `spl-core` in **Base repository** (`PROJECT/spl-core` when it is in another project). It is remembered per repository, in this browser. **Pull from Bitbucket** then scans `spl-core` first and `spl-payments` after it; untick **Scan the base first** to use the base's saved lists. A base can have a base of its own: set it on that repository.
+
+- **Looking up**: the extending repository first, then its base. What both have (a route with the same id or From URI, a bean id, a component name, a class with the same package and name, the same HTTP method and path), the extending repository wins.
+- **Lists**: the base's rows are shown too, tagged with its name, and greyed and marked *overridden* when the extending repository has its own (which is tagged *overrides spl-core*). Path constants, interfaces and parent classes are also read from the base.
+- **eComm tab**: Find Endpoint and Pull fill in Route, Reference, API, Controller and Command files from either repository; a file of the base has its name next to the File title. The Route flow tags base routes and classes the same way.
+- An Endpoint that is only in the base is traced for the repository that extends it: the last one traced, else the one picked in the Repository tab, else the only one.
+
+This goes by names only. It does not read the versions in `pom.xml` or Gradle files, and uses the default branch of the base.
+
 ## What you can enter
 
 Each box's file URL (built from its parts, or typed/pasted) can be any of:

@@ -111,6 +111,18 @@ button:disabled { opacity: .6; cursor: wait; }
 #rm-table td { vertical-align: top; }
 .file-path { color: var(--muted); font-size: 12px; word-break: break-all; }
 .pill.dup { background: var(--hit); color: var(--text); }
+/* A repository that extends another: the box in the Repository tab, and what comes from the base. */
+.base-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.base-row label { margin: 0; font-size: 13px; font-weight: 600; }
+.base-row label.check { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; }
+.base-row label[hidden] { display: none; }
+.base-row label.check input { width: auto; margin: 0; }
+.base-row #base-repo { width: 22rem; max-width: 100%; }
+.base-row .note { margin: 0; }
+.base-row .note.error { color: var(--err); }
+.rf-tag.base { background: var(--accent); color: var(--accent-text); }
+.pill.over { background: var(--border); color: var(--muted); }
+tr.overridden code, tr.overridden td { color: var(--muted); }
 /* Repository tab: the folder tree. */
 #repo-filter { width: 14rem; padding: 4px 10px; font-size: 13px; }
 .repo-tree { font: 13px ui-monospace, Consolas, monospace; }

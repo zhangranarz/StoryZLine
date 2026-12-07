@@ -135,6 +135,14 @@
       <form id="repo-form" class="card">
         <!-- URL / Project / Repository (and an optional Path to scan only part of it), built from #part-template -->
         <div id="repo-box"></div>
+        <!-- The repository this one extends, remembered per repository -->
+        <div class="base-row">
+          <label for="base-repo">Base repository</label>
+          <input id="base-repo" list="base-repos" autocomplete="off" placeholder="none; e.g. spl-core or PROJECT/spl-core" title="The repository this one extends. Whatever is not found here is looked up there; what both have, this one wins.">
+          <datalist id="base-repos"></datalist>
+          <label id="base-scan-label" class="check" hidden><input id="base-scan" type="checkbox" checked> Scan the base first</label>
+          <span id="base-note" class="note"></span>
+        </div>
         <div class="actions">
           <button id="repo-go" type="submit">Pull from Bitbucket</button>
           <span id="repo-status" role="status"></span>
@@ -353,6 +361,7 @@
   </template>
 
   <script src="shared/location.js"></script>
+  <script src="shared/family.js"></script>
   <script src="shared/excel.js"></script>
   <script src="shared/java.js"></script>
   <script src="shared/mappings.js"></script>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo: replaces the route spl.validate of spl-core. Invented, not a real application's. -->
+<routes xmlns="http://camel.apache.org/schema/spring">
+
+    <route id="spl.validate">
+        <from uri="direct:spl.validate"/>
+        <log message="payments validation"/>
+    </route>
+</routes>
