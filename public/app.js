@@ -684,6 +684,7 @@ $('repo-form').addEventListener('submit', async e => {
   mapRoutes();
   processorList.map();
   utilList.map();
+  suggestFolders();
 });
 
 // ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
@@ -771,10 +772,9 @@ function endpointFiles(paths, folder) {
   return filesUnder(paths, folder, '.java');
 }
 
-// The files ending in ext with a folder of one of the names (comma-separated; any level) in their path.
+// The files ending in ext that fit the entries of a folder box (comma-separated; see Loc.filesInFolders).
 function filesUnder(paths, folders, ext) {
-  const names = new Set(folderNames(folders).map(n => n.toLowerCase()));
-  return paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => names.has(s.toLowerCase())));
+  return Loc.filesInFolders(paths, folderNames(folders), ext);
 }
 const folderNames = text => String(text || '').split(/[,;]/).map(s => s.trim().replace(/^\/+|\/+$/g, '')).filter(Boolean);
 const quoteNames = text => folderNames(text).map(n => `"${n}"`).join(' or ');
@@ -1283,6 +1283,28 @@ function componentList(prefix, folders, oldFolders = '') {
 }
 const processorList = componentList('pm', 'processor, processors', 'processor');
 const utilList = componentList('um', 'util, utils');
+
+// Under Util: the folders with …Processor.java files that are in neither list, known from the file
+// names alone. A click adds the folder to Util and reads it.
+const MAX_SUGGESTED = 10;
+function suggestFolders() {
+  const entries = [...folderNames($('pm-folder').value), ...folderNames($('um-folder').value)];
+  const found = repoScan ? Loc.processorFolders(repoScan.files, entries) : [];
+  const total = found.reduce((n, x) => n + x.count, 0);
+  $('um-more').hidden = !found.length;
+  $('um-more').innerHTML = !found.length ? '' : `${total} more file${total === 1 ? '' : 's'} named …Processor.java in other folders. Add: ` +
+    found.slice(0, MAX_SUGGESTED).map(x => `<button type="button" data-folder="${esc(x.entry)}" title="Adds ${esc(x.entry)}">+ ${esc(x.name)} (${x.count})</button>`).join('') +
+    (found.length > 1 ? `<button type="button" data-folder="*Processor.java" title="Every file named …Processor.java, in any folder">+ all${found.length > MAX_SUGGESTED ? ` (${found.length} folders)` : ''}</button>` : '');
+}
+$('um-more').addEventListener('click', e => {
+  const b = e.target.closest('[data-folder]');
+  if (!b) return;
+  $('um-folder').value = [...folderNames($('um-folder').value), b.dataset.folder].join(', ');
+  store.set('umFolder', $('um-folder').value);
+  suggestFolders();
+  utilList.map();
+});
+for (const id of ['pm-folder', 'um-folder']) $(id).addEventListener('input', suggestFolders);
 
 // Components sub-tab: sub-sub-tabs Processor, Util and Bean (Bean has the list below). Remembered in this browser.
 const BM_SUBS = ['processor', 'util', 'bean'];

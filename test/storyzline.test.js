@@ -1544,3 +1544,30 @@ test('pathRank: longer paths first, then fixed text before variables, whatever t
   assert.deepStrictEqual(order.slice().reverse().sort((a, b) => pathRank(a) - pathRank(b)), order);
   assert.strictEqual(pathRank('/a/{id}'), pathRank('/a/{aVeryLongName}'));
 });
+
+test('folder boxes: names, *, folders in a row, file names; and folders with processors not covered', () => {
+  const { filesInFolders, processorFolders } = require('../public/shared/location');
+  const files = [
+    'a/com/remittance/SendProcessor.java', 'a/com/remittance/v2/SendProcessor.java', 'a/com/remittance/impl/FeeProcessor.java', 'a/com/remittance/Rates.java',
+    'a/com/remitOut/OutProcessor.java', 'a/com/fx/QuoteProcessor.java', 'a/com/util/MaskProcessor.java', 'a/com/processor/V1/PayProcessor.java',
+    'a/src/test/java/com/fx/StubProcessor.java', 'a/com/fx/remittance.xml', 'RootProcessor.java',
+  ];
+  const names = entries => filesInFolders(files, entries, '.java').map(p => p.replace(/^a\/com\//, ''));
+  assert.deepStrictEqual(names(['Remittance']).length, 4);
+  assert.deepStrictEqual(names(['remit*']).length, 5);
+  assert.deepStrictEqual(names(['remittance/v*']), ['remittance/v2/SendProcessor.java']);
+  assert.deepStrictEqual(names(['com/fx']), ['fx/QuoteProcessor.java', 'a/src/test/java/com/fx/StubProcessor.java']);
+  assert.deepStrictEqual(names(['com/fx/Q*.java']), ['fx/QuoteProcessor.java']);
+  assert.deepStrictEqual(names(['remittance/*Processor.java']), ['remittance/SendProcessor.java', 'remittance/v2/SendProcessor.java', 'remittance/impl/FeeProcessor.java']);
+  assert.deepStrictEqual(filesInFolders(['x/v1.1/A.java'], ['v1.1'], '.java'), ['x/v1.1/A.java']);
+  assert.deepStrictEqual(names(['fx/com']), []);
+  assert.deepStrictEqual(names(['*Processor.java']).length, 9);
+  assert.deepStrictEqual(names(['util', 'Rates.java']), ['util/MaskProcessor.java', 'remittance/Rates.java']);
+  assert.deepStrictEqual(filesInFolders(files, ['*Processor.java'], '.xml'), []);
+  assert.deepStrictEqual(processorFolders(files, ['processor', 'util']), [
+    { name: 'remittance', count: 3, entry: 'remittance' }, { name: 'fx', count: 1, entry: 'fx' }, { name: 'remitOut', count: 1, entry: 'remitOut' }]);
+  // A folder of mostly other files: only its processors.
+  const broad = ['b/base/OneProcessor.java', ...Array.from({ length: 12 }, (_, i) => `b/base/x/H${i}.java`)];
+  assert.deepStrictEqual(processorFolders(broad, []), [{ name: 'base', count: 1, entry: 'base/*Processor.java' }]);
+  assert.deepStrictEqual(processorFolders(files, ['processor', 'util', 'remit*', 'fx']), []);
+});

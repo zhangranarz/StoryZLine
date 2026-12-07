@@ -101,7 +101,9 @@ button:disabled { opacity: .6; cursor: wait; }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
 #ep-folder, #rm-folder, #pm-folder, #um-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
-#rm-folder, #pm-folder, #um-folder { width: 12rem; }
+#rm-folder, #pm-folder { width: 12rem; }
+#um-folder { width: 20rem; max-width: 100%; }
+.folder-more button { margin: 0 4px 4px 0; padding: 2px 10px; font-size: 12px; }
 #ep-folder { width: 20rem; max-width: 100%; }
 #ep-table td { vertical-align: top; }
 #ep-table .ep-trace { padding: 3px 10px; font-size: 12px; }

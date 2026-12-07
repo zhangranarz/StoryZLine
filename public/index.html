@@ -162,7 +162,7 @@
         <div class="card-title rf-title">Endpoints <span id="ep-state" class="state"></span>
           <span class="rf-all">
             <span class="ep-folder-label">Java files under folders</span>
-            <input id="ep-folder" aria-label="Folder names, separated by commas" title="Folder name; several: separate with commas" placeholder="endpoint, endpoints, controller, …" autocomplete="off">
+            <input id="ep-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas. Also: pay* (names starting with pay), base/rest (folders in a row), *Endpoint.java (file names, in any folder)" placeholder="endpoint, endpoints, controller, …" autocomplete="off">
             <button id="ep-go" type="button">Map endpoints</button>
             <button id="ep-copy" type="button" hidden>Copy</button>
           </span>
@@ -179,7 +179,7 @@
         <div class="card-title rf-title">Routes <span id="rm-state" class="state"></span>
           <span class="rf-all">
             <span class="ep-folder-label">XML files under folders</span>
-            <input id="rm-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas" placeholder="routes, resources" autocomplete="off">
+            <input id="rm-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas. Also: remit* (names starting with remit), base/remittance (folders in a row), *Processor.java (file names, in any folder)" placeholder="routes, resources" autocomplete="off">
             <button id="rm-go" type="button">Map routes</button>
             <button id="rm-copy" type="button" hidden>Copy</button>
           </span>
@@ -203,7 +203,7 @@
           <div class="card-title rf-title">Processor <span id="pm-state" class="state"></span>
             <span class="rf-all">
               <span class="ep-folder-label">Java files under folders</span>
-              <input id="pm-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas" placeholder="processor, processors" autocomplete="off">
+              <input id="pm-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas. Also: remit* (names starting with remit), base/remittance (folders in a row), *Processor.java (file names, in any folder)" placeholder="processor, processors" autocomplete="off">
               <button id="pm-go" type="button">Map processors</button>
               <button id="pm-copy" type="button" hidden>Copy</button>
             </span>
@@ -220,11 +220,13 @@
           <div class="card-title rf-title">Util <span id="um-state" class="state"></span>
             <span class="rf-all">
               <span class="ep-folder-label">Java files under folders</span>
-              <input id="um-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas" placeholder="util, utils" autocomplete="off">
+              <input id="um-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas. Also: remit* (names starting with remit), base/remittance (folders in a row), *Processor.java (file names, in any folder)" placeholder="util, utils" autocomplete="off">
               <button id="um-go" type="button">Map util</button>
               <button id="um-copy" type="button" hidden>Copy</button>
             </span>
           </div>
+          <!-- Folders with …Processor.java files that neither list covers: a button each to add them -->
+          <p id="um-more" class="note folder-more" hidden></p>
           <p id="um-note" class="note" hidden></p>
           <div class="table-wrap">
             <table id="um-table" hidden>

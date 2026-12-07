@@ -177,11 +177,48 @@
     return { files, next };
   }
 
-  // The files ending in ext with one of the folders (any level) in their path, each once: those of
-  // the first folder name first, so a limit on how many are read leaves out the less likely ones.
-  function filesInFolders(paths, folders, ext) {
-    const inFolder = name => paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name.toLowerCase()));
-    return [...new Set(folders.flatMap(inFolder))];
+  // Whether a file fits an entry of a folder box: a folder name ("util"), also with * ("remit*"), or
+  // folders in a row ("base/remittance"), at any level of its path; or a file name pattern
+  // ("*Processor.java"), in any folder, or anywhere under one ("base/*Processor.java"). Case is not minded.
+  function folderTest(entry) {
+    const parts = entry.split('/').filter(Boolean).map(globToRegExp);
+    const file = /\.(java|xml)$/i.test(entry) ? parts.pop() : null;
+    return p => {
+      const folders = p.split('/');
+      const name = folders.pop();
+      if (file && !file.test(name)) return false;
+      if (!parts.length) return !!file;
+      return folders.some((_, i) => parts.every((rx, k) => i + k < folders.length && rx.test(folders[i + k])));
+    };
+  }
+
+  // The files ending in ext that fit one of the entries, each once: those of the first entry first, so
+  // a limit on how many are read leaves out the less likely ones.
+  function filesInFolders(paths, entries, ext) {
+    const files = paths.filter(p => p.toLowerCase().endsWith(ext));
+    return [...new Set(entries.flatMap(e => files.filter(folderTest(e))))];
+  }
+
+  // Folders with files named …Processor.java that none of the entries cover: [{ name, count, entry }],
+  // most files first. A version or "impl" folder counts for the one above it (remittance/v2 -> remittance).
+  // entry: what to add to the box: the folder, or only its processors when it holds mostly other files.
+  function processorFolders(paths, entries) {
+    const tests = entries.map(folderTest);
+    const count = new Map();
+    for (const p of paths) {
+      if (!/Processor\.java$/.test(p) || isTestFile(p) || tests.some(t => t(p))) continue;
+      const folders = p.split('/').slice(0, -1);
+      while (folders.length > 1 && /^(v?\d[\d._]*|impl)$/i.test(folders[folders.length - 1])) folders.pop();
+      const name = folders.pop();
+      if (name) count.set(name, (count.get(name) || 0) + 1);
+    }
+    const all = new Map();  // every Java file under a folder, at any depth
+    for (const p of paths) {
+      if (!p.endsWith('.java') || isTestFile(p)) continue;
+      for (const f of new Set(p.toLowerCase().split('/').slice(0, -1))) all.set(f, (all.get(f) || 0) + 1);
+    }
+    const broad = (name, n) => { const total = all.get(name.toLowerCase()); return total > 10 && total > 5 * n; };
+    return [...count].map(([name, n]) => ({ name, count: n, entry: broad(name, n) ? `${name}/*Processor.java` : name })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }
 
   // A file of the tests (src/test/...), not of the application.
@@ -318,7 +355,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, isTestFile,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, processorFolders, isTestFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;
