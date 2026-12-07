@@ -1537,3 +1537,10 @@ test('the API and Controller behind an Endpoint: by its calls, its route, or the
   assert.deepStrictEqual(await run({ ...sends, ...api, ...ctl }), ['s/PayApi.java name', 'c/PayController.java name', '']);
   assert.deepStrictEqual(await run({ ...sends, ...api, ...ctl }, ['other']), ['-', '-', '']);
 });
+
+test('pathRank: longer paths first, then fixed text before variables, whatever their names', () => {
+  const { pathRank } = require('../public/shared/java');
+  const order = ['/{x}', '/a/{aVeryLongName}', '/a/go', '/b/{id}/c', '/b/a/{id}/c'];
+  assert.deepStrictEqual(order.slice().reverse().sort((a, b) => pathRank(a) - pathRank(b)), order);
+  assert.strictEqual(pathRank('/a/{id}'), pathRank('/a/{aVeryLongName}'));
+});

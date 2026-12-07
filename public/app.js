@@ -12,7 +12,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // Remember the last inputs per browser, purely as a convenience.
 const store = {
   get(k) { try { return localStorage.getItem('storyzline.' + k) || ''; } catch { return ''; } },
-  set(k, v) { try { localStorage.setItem('storyzline.' + k, v); } catch { /* storage unavailable */ } },
+  set(k, v) { try { localStorage.setItem('storyzline.' + k, v); return true; } catch { return false; /* unavailable, or full */ } },
   remove(k) { try { localStorage.removeItem('storyzline.' + k); } catch { /* storage unavailable */ } },
   json(k) { try { return JSON.parse(this.get(k) || 'null'); } catch { return null; } },
 };
@@ -599,6 +599,18 @@ function setRepoStatus(text, isError = false) {
   $('repo-status').className = isError ? 'error' : '';
 }
 
+// A GET to Bitbucket through the local server. Too many requests (429) or busy (503): waits, longer each
+// time, and asks again; the other requests wait along.
+let busyUntil = 0;
+async function getFromBitbucket(url, conn) {
+  for (let attempt = 0; ; attempt++) {
+    while (Date.now() < busyUntil) await new Promise(r => setTimeout(r, busyUntil - Date.now() + Math.random() * 300));
+    const reply = await post('/api/get', { url, connection: conn });
+    if ((reply.status !== 429 && reply.status !== 503) || attempt >= 5) return reply;
+    busyUntil = Math.max(busyUntil, Date.now() + 1000 * 2 ** attempt);
+  }
+}
+
 // Every file of a repository, or of a folder in it: { files, capped }. Throws an Error (with .status
 // for a Bitbucket reply) when it can't be listed.
 async function listFiles({ project, repo, ref = '', folder = '' }, conn, onPage = () => {}) {
@@ -607,7 +619,7 @@ async function listFiles({ project, repo, ref = '', folder = '' }, conn, onPage 
   let url = Loc.fileListUrl({ project, repo, ref, folder }, cfg);
   while (url && files.length < MAX_REPO_FILES) {
     onPage(files.length);
-    const reply = await post('/api/get', { url, connection: conn });
+    const reply = await getFromBitbucket(url, conn);
     const problem = Loc.responseProblem(reply, `Not found: ${project}/${repo}${folder ? '/' + folder : ''}. Check Project, Repository and Path.`);
     if (problem) throw Object.assign(new Error(problem), { status: reply.status });
     const page = Loc.parseFileList(reply.body, url, Loc.isCloud(cfg), folder);
@@ -675,8 +687,74 @@ $('repo-form').addEventListener('submit', async e => {
 
 // ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
 
-const EP_MAX_FILES = 300;
-const EP_PARALLEL = 6;
+const MAX_LIST_FILES = 10000;
+const LIST_PARALLEL = 6;
+
+// A file of the scanned repository, read once per scan: the lists share files, and mapping again with
+// other folder names only reads the new ones.
+function readScanned(scan, file, conn) {
+  scan.texts = scan.texts || new Map();
+  if (!scan.texts.has(file)) {
+    scan.texts.set(file, fetchFile({ key: 'list', label: 'File', url: file }, scan.cfg, conn).then(res => {
+      if (res.error) scan.texts.delete(file);
+      return res;
+    }));
+  }
+  return scan.texts.get(file);
+}
+
+// Runs each(file, i) for every file of a list, a few at a time, with the progress in the list's state
+// line and its button (Map …) as a Stop button. current(): false once a newer run has started;
+// failed: gets a line for a file that could not be understood, so the others go on.
+// Returns how many files were read when it was stopped by the user, else null.
+const reading = new Map();  // button id -> { stop }
+async function readList(prefix, list, current, failed, each) {
+  const button = $(prefix + '-go'), state = $(prefix + '-state');
+  const queue = list.map((file, i) => ({ file, i }));
+  const start = Date.now();
+  let done = 0, stopped = false;
+  const job = { stop() { stopped = true; queue.length = 0; } };
+  reading.set(button.id, job);
+  button.dataset.label = button.dataset.label || button.textContent;
+  button.textContent = 'Stop';
+  const progress = () => {
+    const left = (Date.now() - start) / done * (list.length - done) / 1000;
+    const time = Date.now() - start < 3000 || left < 5 ? '' : left < 90 ? `, about ${Math.ceil(left / 5) * 5} seconds left` : `, about ${Math.round(left / 60)} minutes left`;
+    state.textContent = `reading ${done} of ${list.length} files…${time}${Date.now() < busyUntil ? ' (Bitbucket asked to slow down: waiting)' : ''}`;
+  };
+  const worker = async () => {
+    while (queue.length) {
+      const { file, i } = queue.shift();
+      try {
+        await each(file, i);
+      } catch (err) {
+        failed.push(`${file.split('/').pop()}: ${err.message}`);
+      }
+      if (!current()) return;
+      done++;
+      progress();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LIST_PARALLEL, list.length) }, worker));
+  if (reading.get(button.id) === job) {
+    reading.delete(button.id);
+    button.textContent = button.dataset.label;
+  }
+  return stopped ? done : null;
+}
+
+// The Map … buttons: stop the reading, or start it.
+function mapButton(prefix, map) {
+  $(prefix + '-go').addEventListener('click', () => { const job = reading.get(prefix + '-go'); if (job) job.stop(); else map(); });
+}
+
+// The parts of a list's note that are the same for every list.
+const listNote = {
+  incomplete: (all, list, stopped) => (stopped != null ? `Stopped after ${stopped} of ${list.length} files: this list is not complete.`
+    : all.length > list.length ? `Only the first ${list.length} of ${all.length} files were read; use fewer folder names, or scan a folder with Path.` : ''),
+  unsaved: saved => (saved ? '' : 'Too big to save in this browser: the eComm tab can use it until the page is reloaded.'),
+  failed: failed => (failed.length ? `Not read: ${failed.slice(0, 10).join('; ')}${failed.length > 10 ? `; and ${failed.length - 10} more` : ''}` : ''),
+};
 let epRows = [];
 let epRun = 0;  // a newer run makes an older one stop drawing
 // The usual folder names of REST classes; the old default "endpoint" alone moves to this list.
@@ -684,7 +762,7 @@ const EP_FOLDERS = 'endpoint, endpoints, controller, controllers, resource, reso
 $('ep-folder').value = !store.get('epFolder') || store.get('epFolder') === 'endpoint' ? EP_FOLDERS : store.get('epFolder');
 $('ep-folder').addEventListener('input', () => store.set('epFolder', $('ep-folder').value.trim()));
 $('ep-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapEndpoints(); } });
-$('ep-go').addEventListener('click', () => mapEndpoints());
+mapButton('ep', () => mapEndpoints());
 
 // The .java files with a folder of that name (any level) in their path, e.g. .../com/bank/endpoint/AccountEndpoint.java.
 // Several names can be given, separated by commas.
@@ -707,7 +785,7 @@ async function mapEndpoints() {
   const folder = $('ep-folder').value.trim() || EP_FOLDERS;
   // In the order of the folder names, so "endpoint" files come first if there are too many.
   const all = [...new Set(folderNames(folder).flatMap(n => endpointFiles(scan.files, n)))];
-  const list = all.slice(0, EP_MAX_FILES);
+  const list = all.slice(0, MAX_LIST_FILES);
   $('ep-copy').hidden = true;
   $('ep-table').hidden = true;
   $('ep-state').textContent = 'reading…';
@@ -722,31 +800,22 @@ async function mapEndpoints() {
   note('');
   const conn = connection();
   const failed = [];
-  let done = 0, noMapping = 0;
+  let noMapping = 0;
   // The mapper also reads files these refer to: path constants, interfaces and parent classes.
   const mapper = Mappings.createMapper({
     files: scan.files,
     read: async file => {
       if (run !== epRun) return null;
-      const res = await fetchFile({ key: 'ep', label: 'Endpoint', url: file }, scan.cfg, conn);
+      const res = await readScanned(scan, file, conn);
       if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
       return res.error ? null : res.content;
     },
   });
   const results = new Array(list.length);
-  const queue = list.map((file, i) => ({ file, i }));
-  const worker = async () => {
-    while (queue.length) {
-      const { file, i } = queue.shift();
-      const found = await mapper.rowsOf(file);
-      if (run !== epRun) return;
-      done++;
-      $('ep-state').textContent = `reading ${done} of ${list.length} files…`;
-      results[i] = found;
-      if (found && !found.rows.length) noMapping++;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  const stopped = await readList('ep', list, () => run === epRun, failed, async (file, i) => {
+    results[i] = await mapper.rowsOf(file);
+    if (results[i] && !results[i].rows.length) noMapping++;
+  });
   if (run !== epRun) return;
   epRows = mapper.merge(results).map(r => {
     let browse = '';
@@ -762,11 +831,11 @@ async function mapEndpoints() {
   $('ep-state').className = 'state' + (epRows.length ? ' ok' : '');
   const saved = saveEpIndex(scan, folder, epRows);
   note([
-    saved ? 'Saved as the Endpoint index: Find Endpoint in the eComm tab searches it.' : '',
-    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    saved ? 'Saved as the Endpoint index: Find Endpoint in the eComm tab searches it.' : listNote.unsaved(false),
+    listNote.incomplete(all, list, stopped),
     noMapping ? `${noMapping} file${noMapping === 1 ? ' has' : 's have'} no Spring or JAX-RS mapping.` : '',
     unknown ? `${unknown} path${unknown === 1 ? ' has' : 's have'} a \${…} part: a constant that is not in the scanned files, or a setting filled in when the application runs.` : '',
-    failed.length ? `Not read: ${failed.join('; ')}` : '',
+    listNote.failed(failed),
   ].filter(Boolean).join(' '), failed.length > 0);
 }
 
@@ -795,8 +864,7 @@ function saveEpIndex(scan, folder, rows) {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
     rows: rows.map(({ methods, path, cls, method, line, file, via }) => ({ methods, path, cls, method, line, file, via })),
   };
-  store.set(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
-  return store.get(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';  // false when storage is unavailable
+  return saveIndex(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
 
 // The Routes list, saved the same way: Find Endpoint uses it to fill the Route box.
@@ -806,8 +874,7 @@ function saveRmIndex(scan, folder, rows) {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
     rows: rows.map(({ id, from, froms, calls, beans, line, file }) => ({ id, from, froms, calls, beans, line, file })),
   };
-  store.set(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
-  return store.get(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';
+  return saveIndex(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
 const rmIndexes = baseUrl => savedIndexes('storyzline.' + rmIndexKey(baseUrl, '', '').slice(0, -1));
 
@@ -815,7 +882,7 @@ const rmIndexes = baseUrl => savedIndexes('storyzline.' + rmIndexKey(baseUrl, ''
 const bmIndexKey = (baseUrl, project, repo) => 'bm' + epIndexKey(baseUrl, project, repo).slice(2);
 function saveBmIndex(scan, rows) {
   const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(), rows: rows.filter(r => r.cls).map(({ id, cls, line, file, profile, chain }) => ({ id, cls, line, file, profile, chain })) };
-  store.set(bmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+  return saveIndex(bmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
 const bmIndexes = baseUrl => savedIndexes('storyzline.' + bmIndexKey(baseUrl, '', '').slice(0, -1));
 
@@ -827,7 +894,7 @@ function savePmIndex(scan, rows) {
   const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(),
     all: true,
     rows: rows.filter(r => r.cls).map(r => ({ name: r.component ? r.component.name : null, explicit: !!r.component && r.component.explicit, annotation: r.component ? r.component.annotation : null, cls: r.pkg ? `${r.pkg}.${r.cls}` : r.cls, file: r.file, line: r.line })) };
-  store.set(pmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
+  return saveIndex(pmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
 const pmIndexes = baseUrl => savedIndexes('storyzline.' + pmIndexKey(baseUrl, '', '').slice(0, -1));
 
@@ -871,12 +938,19 @@ function componentDef(name, routeFile, line) {
 function epIndexes(baseUrl) {
   return savedIndexes('storyzline.' + epIndexKey(baseUrl, '', '').slice(0, -1));
 }
+const pageIndexes = new Map();  // key -> the index, of the lists made since the page was loaded
+function saveIndex(key, data) {
+  pageIndexes.set('storyzline.' + key, data);
+  if (store.set(key, JSON.stringify(data))) return true;
+  store.remove(key);  // an older one would be wrong
+  return false;
+}
 function savedIndexes(prefix) {
-  const out = [];
+  const out = [...pageIndexes.entries()].filter(([k]) => k.startsWith(prefix)).map(([, x]) => x);
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (!k || !k.startsWith(prefix)) continue;
+      if (!k || !k.startsWith(prefix) || pageIndexes.has(k)) continue;
       try { out.push(JSON.parse(localStorage.getItem(k))); } catch { /* skip a damaged entry */ }
     }
   } catch { /* storage unavailable */ }
@@ -981,7 +1055,7 @@ const RM_FOLDERS = 'routes, resources';
 $('rm-folder').value = !store.get('rmFolder') || store.get('rmFolder') === 'routes' ? RM_FOLDERS : store.get('rmFolder');
 $('rm-folder').addEventListener('input', () => store.set('rmFolder', $('rm-folder').value.trim()));
 $('rm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapRoutes(); } });
-$('rm-go').addEventListener('click', () => mapRoutes());
+mapButton('rm', () => mapRoutes());
 
 async function mapRoutes() {
   if (!repoScan) return;
@@ -994,7 +1068,7 @@ async function mapRoutes() {
   const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.xml');
   const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
   const tests = everything.length - all.length;
-  const list = all.slice(0, EP_MAX_FILES);
+  const list = all.slice(0, MAX_LIST_FILES);
   $('rm-copy').hidden = true;
   $('rm-table').hidden = true;
   $('rm-state').textContent = 'reading…';
@@ -1020,23 +1094,18 @@ async function mapRoutes() {
   note('');
   const conn = connection();
   const failed = [];
-  let done = 0, noRoute = 0;
-  const queue = list.slice();
-  const worker = async () => {
-    while (queue.length) {
-      const file = queue.shift();
-      const res = await fetchFile({ key: 'rm', label: 'Route', url: file }, scan.cfg, conn);
-      if (run !== rmRun) return;
-      done++;
-      $('rm-state').textContent = `reading ${done} of ${list.length} files…`;
-      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
-      const routes = Camel.parseRoutes(res.content);
-      if (!routes.length) noRoute++;
-      for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
-      for (const b of Camel.beanDefs(res.content)) bmRows.push({ ...b, file, browse: res.loc.browseUrl });
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  let noRoute = 0;
+  let filesRead = 0;
+  const stopped = await readList('rm', list, () => run === rmRun, failed, async file => {
+    const res = await readScanned(scan, file, conn);
+    if (run !== rmRun) return;
+    if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); return; }
+    filesRead++;
+    const routes = Camel.parseRoutes(res.content);
+    if (!routes.length) noRoute++;
+    for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
+    for (const b of Camel.beanDefs(res.content)) bmRows.push({ ...b, file, browse: res.loc.browseUrl });
+  });
   if (run !== rmRun) return;
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   rmRows.sort((a, b) => byText(a.file, b.file) || a.line - b.line);
@@ -1050,21 +1119,21 @@ async function mapRoutes() {
   // With a Path, classes are still looked up in the whole repository.
   scan.classes = bmRows.length ? await classFinder({ project: scan.project, repo: scan.repo }, conn) : { find: () => null, complete: true };
   if (run !== rmRun) return;
-  drawBeanTable(scan, list.length - failed.length);
+  drawBeanTable(scan, filesRead);
   bmDone = true;
-  saveBmIndex(scan, bmRows);
-  const files = list.length - failed.length;
+  const beansSaved = saveBmIndex(scan, bmRows);
+  const files = filesRead;
   const dups = new Set(rmRows.flatMap(r => r.dups)).size;
   $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
   $('rm-state').className = 'state' + (rmRows.length ? ' ok' : '');
   const saved = saveRmIndex(scan, folder, rmRows);
   note([
-    saved ? 'Saved as the Routes index: Find Endpoint in the eComm tab fills the Route box from it.' : '',
-    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    saved && beansSaved ? 'Saved as the Routes index: Find Endpoint in the eComm tab fills the Route box from it.' : listNote.unsaved(false),
+    listNote.incomplete(all, list, stopped),
     noRoute ? `${noRoute} file${noRoute === 1 ? ' has' : 's have'} no <route>.` : '',
     tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
     dups ? `${dups} From URI${dups === 1 ? ' is' : 's are'} used by more than one route (marked).` : '',
-    failed.length ? `Not read: ${failed.join('; ')}` : '',
+    listNote.failed(failed),
   ].filter(Boolean).join(' '), failed.length > 0);
 }
 
@@ -1093,7 +1162,7 @@ const PM_FOLDERS = 'processor, processors';
 $('pm-folder').value = !store.get('pmFolder') || store.get('pmFolder') === 'processor' ? PM_FOLDERS : store.get('pmFolder');
 $('pm-folder').addEventListener('input', () => store.set('pmFolder', $('pm-folder').value.trim()));
 $('pm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapProcessors(); } });
-$('pm-go').addEventListener('click', () => mapProcessors());
+mapButton('pm', () => mapProcessors());
 
 async function mapProcessors() {
   if (!repoScan) return;
@@ -1104,7 +1173,7 @@ async function mapProcessors() {
   const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.java');
   const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
   const tests = everything.length - all.length;
-  const list = all.slice(0, EP_MAX_FILES);
+  const list = all.slice(0, MAX_LIST_FILES);
   $('pm-copy').hidden = true;
   $('pm-table').hidden = true;
   $('pm-state').textContent = 'reading…';
@@ -1119,33 +1188,25 @@ async function mapProcessors() {
   note('');
   const conn = connection();
   const failed = [];
-  let done = 0, filesRead = 0;
+  let filesRead = 0;
   // The mapper also reads files these refer to: constants with names, and parent classes.
   const mapper = Mappings.createMapper({
     files: scan.files,
     read: async file => {
       if (run !== pmRun) return null;
-      const res = await fetchFile({ key: 'pm', label: 'Processor', url: file }, scan.cfg, conn);
+      const res = await readScanned(scan, file, conn);
       if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
       return res.error ? null : res.content;
     },
   });
-  const queue = list.slice();
-  const worker = async () => {
-    while (queue.length) {
-      const file = queue.shift();
-      const found = await mapper.componentsOf(file);
-      if (run !== pmRun) return;
-      done++;
-      $('pm-state').textContent = `reading ${done} of ${list.length} files…`;
-      if (!found) continue;
-      filesRead++;
-      let browse = '';
-      try { browse = Loc.resolveLocation(file, scan.cfg).browseUrl; } catch { /* no link */ }
-      for (const c of found) pmRows.push({ ...c, browse });
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
+  const stopped = await readList('pm', list, () => run === pmRun, failed, async file => {
+    const found = await mapper.componentsOf(file);
+    if (run !== pmRun || !found) return;
+    filesRead++;
+    let browse = '';
+    try { browse = Loc.resolveLocation(file, scan.cfg).browseUrl; } catch { /* no link */ }
+    for (const c of found) pmRows.push({ ...c, browse });
+  });
   if (run !== pmRun) return;
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   // As in Bean: by Component (like Bean Id); classes without one last.
@@ -1167,7 +1228,7 @@ async function mapProcessors() {
       <td><code class="file-path">${esc(r.file.split('/').slice(0, -1).join('/')) || '/'}</code></td>
       <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
     </tr>`).join('');
-  savePmIndex(scan, pmRows);
+  const saved = savePmIndex(scan, pmRows);
   $('pm-table').hidden = !pmRows.length;
   $('pm-copy').hidden = !pmRows.length;
   // Bean Java files not in the repository may be found in this list: draw the Bean list again.
@@ -1179,11 +1240,12 @@ async function mapProcessors() {
   const unknown = pmRows.filter(r => r.component && r.component.name.includes('${')).length;
   const dups = new Set(pmRows.filter(r => r.dup).map(r => r.component.name)).size;
   note([
-    all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
+    listNote.unsaved(saved),
+    listNote.incomplete(all, list, stopped),
     dups ? `${dups} component name${dups === 1 ? ' is' : 's are'} used by more than one class (marked).` : '',
     unknown ? `${unknown} component name${unknown === 1 ? ' is' : 's are'} in a constant that is not in the scanned files.` : '',
     tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
-    failed.length ? `Not read: ${failed.join('; ')}` : '',
+    listNote.failed(failed),
   ].filter(Boolean).join(' '), failed.length > 0);
 }
 
@@ -1384,8 +1446,6 @@ $('repo-filter').addEventListener('input', () => {
 // ---- Find Endpoint (eComm tab): the API looked up in the Endpoint indexes of this Bitbucket URL ----
 
 let findMatches = [];
-// How much of the API a path covers; the name of a {variable} makes no difference.
-const pathLength = p => p.replace(/{[^}]*}/g, '{}').length;
 
 const ago = t => {
   const min = Math.round((Date.now() - t) / 60000);
@@ -1670,13 +1730,13 @@ function findEndpoint(auto = false) {
   }
   const where = indexes.map(ix => `${ix.project}/${ix.repo}${ix.scanned ? '/' + ix.scanned : ''} (${ago(ix.at)})`).join(', ');
   findMatches = indexes.flatMap(ix => Java.searchIndex(ix.rows, api).map(m => ({ ...m, project: ix.project, repo: ix.repo })))
-    .sort((a, b) => (a.match === b.match ? pathLength(b.path) - pathLength(a.path) : a.match === 'exact' ? -1 : 1));
+    .sort((a, b) => (a.match === b.match ? Java.pathRank(b.path) - Java.pathRank(a.path) : a.match === 'exact' ? -1 : 1));
   if (!findMatches.length) {
     show(`No mapping in the Endpoint index matches <code>${esc(api)}</code>. Searched: ${esc(where)}. Rescan in the <a href="#" data-tab="repo">Repository</a> tab if the code has changed.`, true);
     return false;
   }
-  // The best matches: the exact ones, else the longest end-of-path ones. One file among them: use it.
-  const top = findMatches.filter(m => m.match === findMatches[0].match && (m.match === 'exact' || pathLength(m.path) === pathLength(findMatches[0].path)));
+  // The best matches: of the exact ones, else of the end-of-path ones, those that fit best (pathRank). One file among them: use it.
+  const top = findMatches.filter(m => m.match === findMatches[0].match && Java.pathRank(m.path) === Java.pathRank(findMatches[0].path));
   // Several: those in an endpoint folder before the same path elsewhere (e.g. a controller).
   const inEndpoint = top.filter(m => filesUnder([m.file], 'endpoint, endpoints', '.java').length);
   const best = inEndpoint.length ? inEndpoint : top;
@@ -1724,7 +1784,7 @@ async function fetchFile(c, cfg, conn) {
   let loc;
   try {
     loc = Loc.resolveLocation(c.url, cfg);
-    const reply = await post('/api/get', { url: loc.rawUrl, connection: conn });
+    const reply = await getFromBitbucket(loc.rawUrl, conn);
     const problem = Loc.responseProblem(reply,
       `File not found: ${loc.project}/${loc.repo}/${loc.path}${loc.ref ? ` at ${loc.ref}` : ''}.`);
     if (problem) return { ...c, loc, error: problem, status: reply.status };

@@ -697,6 +697,13 @@ function matchEndpoints(endpoints, api) {
   return out.sort((a, b) => (a.match === b.match ? b.path.length - a.path.length : a.match === 'exact' ? -1 : 1));
 }
 
+// How well a matching path fits: more segments first, then fewer {variables}, as Spring chooses
+// (/pay/submit before /pay/{id}). The name of a variable makes no difference.
+function pathRank(path) {
+  const segments = path.split('/').filter(Boolean);
+  return segments.length * 100 - segments.filter(s => /[{*]/.test(s)).length;
+}
+
 // The Endpoint index (Repository tab: one row per mapping, { path, methods, cls, method, file, ... })
 // searched for an API, by the same rules as an Endpoint file: exact matches first, then the longest
 // end-of-path matches. Each result is its row with match: 'exact' | 'suffix'.
@@ -782,7 +789,7 @@ function componentTypes(src, constant = () => null) {
   });
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, mappedTypes, joinPaths, constantFields, typeAt, splitTop, textOf, findClass, findClassForBean, normaliseApi, stripComments, componentTypes };
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, pathRank, searchIndex, mappedTypes, joinPaths, constantFields, typeAt, splitTop, textOf, findClass, findClassForBean, normaliseApi, stripComments, componentTypes };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();
