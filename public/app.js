@@ -825,7 +825,7 @@ const pmIndexKey = (baseUrl, project, repo) => 'pm' + epIndexKey(baseUrl, projec
 function savePmIndex(scan, rows) {
   const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(),
     all: true,
-    rows: rows.filter(r => r.cls).map(r => ({ name: r.component ? r.component.name : null, explicit: !!r.component && r.component.explicit, cls: r.pkg ? `${r.pkg}.${r.cls}` : r.cls, file: r.file, line: r.line })) };
+    rows: rows.filter(r => r.cls).map(r => ({ name: r.component ? r.component.name : null, explicit: !!r.component && r.component.explicit, annotation: r.component ? r.component.annotation : null, cls: r.pkg ? `${r.pkg}.${r.cls}` : r.cls, file: r.file, line: r.line })) };
   store.set(pmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
 }
 const pmIndexes = baseUrl => savedIndexes('storyzline.' + pmIndexKey(baseUrl, '', '').slice(0, -1));
@@ -861,7 +861,7 @@ function componentDef(name, routeFile, line) {
   if (!name) return null;
   for (const ix of componentIndexes(routeFile)) {
     const c = ix.rows.find(r => r.name === name);
-    if (c) return { id: name, cls: c.cls, file: routeFile, line, component: true, javaFile: c.file, project: ix.project, repo: ix.repo };
+    if (c) return { id: name, cls: c.cls, file: routeFile, line, component: true, annotation: c.annotation || 'Component', javaFile: c.file, project: ix.project, repo: ix.repo };
   }
   return null;
 }
@@ -1044,7 +1044,9 @@ let bmRows = [];
 
 let pmRows = [];
 let pmRun = 0;
-$('pm-folder').value = store.get('pmFolder') || 'processor';
+// The old default "processor" alone moves to both names.
+const PM_FOLDERS = 'processor, processors';
+$('pm-folder').value = !store.get('pmFolder') || store.get('pmFolder') === 'processor' ? PM_FOLDERS : store.get('pmFolder');
 $('pm-folder').addEventListener('input', () => store.set('pmFolder', $('pm-folder').value.trim()));
 $('pm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapProcessors(); } });
 $('pm-go').addEventListener('click', () => mapProcessors());
@@ -1053,8 +1055,11 @@ async function mapProcessors() {
   if (!repoScan) return;
   const scan = repoScan;
   const run = ++pmRun;
-  const folder = $('pm-folder').value.trim() || 'processor';
-  const all = filesUnder(scan.files, folder, '.java');  // the folder and every folder under it
+  const folder = $('pm-folder').value.trim() || PM_FOLDERS;
+  // The folders and every folder under them; test files only when the scan is of a test folder.
+  const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.java');
+  const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
+  const tests = everything.length - all.length;
   const list = all.slice(0, EP_MAX_FILES);
   $('pm-copy').hidden = true;
   $('pm-table').hidden = true;
@@ -1064,29 +1069,42 @@ async function mapProcessors() {
   const note = (text, bad = false) => { $('pm-note').textContent = text; $('pm-note').className = 'note' + (bad ? ' error' : ''); $('pm-note').hidden = !text; };
   if (!list.length) {
     $('pm-state').textContent = '';
-    note(`No .java file is under a folder named ${quoteNames(folder)} here. Change the folder name (several: separate with commas) and click Map processors.`);
+    note(`No .java file is under a folder named ${quoteNames(folder)} here${tests ? ` (except ${tests} under src/test)` : ''}. Change the folder name (several: separate with commas) and click Map processors.`);
     return;
   }
   note('');
   const conn = connection();
   const failed = [];
-  let done = 0;
+  let done = 0, filesRead = 0;
+  // The mapper also reads files these refer to: constants with names, and parent classes.
+  const mapper = Mappings.createMapper({
+    files: scan.files,
+    read: async file => {
+      if (run !== pmRun) return null;
+      const res = await fetchFile({ key: 'pm', label: 'Processor', url: file }, scan.cfg, conn);
+      if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
+      return res.error ? null : res.content;
+    },
+  });
   const queue = list.slice();
   const worker = async () => {
     while (queue.length) {
       const file = queue.shift();
-      const res = await fetchFile({ key: 'pm', label: 'Processor', url: file }, scan.cfg, conn);
+      const found = await mapper.componentsOf(file);
       if (run !== pmRun) return;
       done++;
       $('pm-state').textContent = `reading ${done} of ${list.length} files…`;
-      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
-      pmRows.push({ ...Java.classInfo(res.content), file, browse: res.loc.browseUrl });
+      if (!found) continue;
+      filesRead++;
+      let browse = '';
+      try { browse = Loc.resolveLocation(file, scan.cfg).browseUrl; } catch { /* no link */ }
+      for (const c of found) pmRows.push({ ...c, browse });
     }
   };
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
   if (run !== pmRun) return;
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-  // As in Bean: by Component (like Bean Id); files without @Component last.
+  // As in Bean: by Component (like Bean Id); classes without one last.
   pmRows.sort((a, b) => (!a.component - !b.component) || byText(a.component ? a.component.name : '', b.component ? b.component.name : '') || byText(a.file, b.file));
   // The same component name on two classes: Spring would refuse to start.
   const count = new Map();
@@ -1100,7 +1118,7 @@ async function mapProcessors() {
   // Columns as in Bean, without Defined in: Component (like Bean Id), Class, File path (its folder), Java file.
   $('pm-table').querySelector('tbody').innerHTML = pmRows.map(r => `
     <tr>
-      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none" title="No @Component on this class">N/A</span>'}</td>
+      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.component.annotation !== 'Component' ? ` <small>@${esc(r.component.annotation)}</small>` : ''}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none" title="No @Component, @Service, @Named or similar on this class">N/A</span>'}</td>
       <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
       <td><code class="file-path">${esc(r.file.split('/').slice(0, -1).join('/')) || '/'}</code></td>
       <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
@@ -1112,19 +1130,22 @@ async function mapProcessors() {
   if (bmDone && repoScan === scan) drawBeanTable(scan);
   const components = pmRows.filter(r => r.component).length;
   const processors = pmRows.filter(r => r.processor).length;
-  $('pm-state').textContent = `${pmRows.length} file${pmRows.length === 1 ? '' : 's'}, ${components} @Component, ${processors} Processor${processors === 1 ? '' : 's'}`;
+  $('pm-state').textContent = `${filesRead} file${filesRead === 1 ? '' : 's'}, ${components} component${components === 1 ? '' : 's'}, ${processors} Processor${processors === 1 ? '' : 's'}`;
   $('pm-state').className = 'state' + (pmRows.length ? ' ok' : '');
+  const unknown = pmRows.filter(r => r.component && r.component.name.includes('${')).length;
   const dups = new Set(pmRows.filter(r => r.dup).map(r => r.component.name)).size;
   note([
     all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
     dups ? `${dups} component name${dups === 1 ? ' is' : 's are'} used by more than one class (marked).` : '',
+    unknown ? `${unknown} component name${unknown === 1 ? ' is' : 's are'} in a constant that is not in the scanned files.` : '',
+    tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
     failed.length ? `Not read: ${failed.join('; ')}` : '',
   ].filter(Boolean).join(' '), failed.length > 0);
 }
 
 $('pm-copy').addEventListener('click', async () => {
-  const text = [['Component', 'Default name', 'Class', 'Camel Processor', 'File path', 'Java file'],
-    ...pmRows.map(r => [r.component ? r.component.name : 'N/A', r.component && !r.component.explicit ? 'yes' : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
+  const text = [['Component', 'Default name', 'Annotation', 'Class', 'Camel Processor', 'File path', 'Java file'],
+    ...pmRows.map(r => [r.component ? r.component.name : 'N/A', r.component && !r.component.explicit ? 'yes' : '', r.component ? r.component.annotation : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${pmRows.length} processors copied (tab-separated, pastes into Excel).`);
@@ -2164,7 +2185,7 @@ function referenceCheck(refs, at, how) {
         : p.state === 'pane' ? ` <span class="rf-tag">${esc(p.pane)}</span>`
         : p.state === 'error' ? ` <span class="rf-note bad">Java file not found: ${esc(p.path)}</span>`
         : ' <span class="rf-note bad">can\'t tell where its Java file is</span>';
-      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@Component'}</span>` : h.id !== h.cls ? ` (&lt;${h.via === 'alias' ? 'alias' : 'bean'}&gt; ${at(h.file, h.line)}${h.via === 'parent' ? `, class from parent <code>${esc(h.parent)}</code>` : ''})` : ''}${(h.alts || []).map(d => `; profile ${esc(d.profile)}: class <code>${esc(d.cls)}</code>`).join('')}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
+      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@' + esc(h.annotation)}</span>` : h.id !== h.cls ? ` (&lt;${h.via === 'alias' ? 'alias' : 'bean'}&gt; ${at(h.file, h.line)}${h.via === 'parent' ? `, class from parent <code>${esc(h.parent)}</code>` : ''})` : ''}${(h.alts || []).map(d => `; profile ${esc(d.profile)}: class <code>${esc(d.cls)}</code>`).join('')}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
         : r.several ? `<span class="rf-note bad">${r.several.length} classes fit the name: ${esc(r.several.join(', '))}</span>`
         : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files, nor a @Component or class of that name</span>';
     } else {
@@ -2512,7 +2533,7 @@ function procMessage(p, found) {
   const host = view.routeFiles[p.def.file];
   const where = host && host.loc ? `${host.loc.path.split('/').pop()}:${p.def.line}` : `line ${p.def.line}`;
   const from = p.def.byName ? `By name only: no <bean id> or @Component is named "${p.def.id}" (used in ${where}), but this class fits the name`
-    : p.def.component ? `From @Component("${p.def.id}") (Repository › Components › Processor), used in ${where}`
+    : p.def.component ? `From @${p.def.annotation} "${p.def.id}" (Repository › Components › Processor), used in ${where}`
     : p.def.id !== p.cls ? `From <bean id="${p.def.id}"> in ${where}` : `Named in ${where}`;
   const methods = [...p.methods].map(m => `${m}()`).join(', ');
   const moved = p.via === 'repo' ? ' It is in another module than that XML file.'

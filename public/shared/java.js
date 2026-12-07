@@ -754,33 +754,35 @@ function analyse(src, api) {
   };
 }
 
-// The facts of a Java file the Processor list shows: { pkg, cls, kind, line, component, processor }.
-//   pkg: from "package a.b;"; cls/kind/line: the first class, interface, enum or record;
-//   component: { name, explicit } from @Component("name") / @Component(value = "name"), or Spring's
-//   default name (the class name, first letter lower case) for a bare @Component; null without one;
-//   processor: true when the class implements (Camel) Processor.
-function classInfo(src) {
-  const text = stripComments(String(src || ''));
-  const pkg = (text.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1] || '';
-  const decl = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/.exec(text);
-  if (!decl) return { pkg, cls: '', kind: '', line: 0, component: null, processor: false };
-  const line = text.slice(0, decl.index).split('\n').length;
-  const head = text.slice(0, decl.index);
-  const ann = [...head.matchAll(/@(?:org\.springframework\.stereotype\.)?Component\b(?:\s*\(\s*(?:value\s*=\s*)?"([^"]*)"\s*\))?/g)].pop();
-  const cls = decl[2];
-  // component.line: the line of the @Component annotation ("Defined in").
-  const annLine = ann ? head.slice(0, ann.index).split('\n').length : 0;
-  const component = ann
-    ? (ann[1] ? { name: ann[1], explicit: true, line: annLine } : { name: cls.charAt(0).toLowerCase() + cls.slice(1), explicit: false, line: annLine })
-    : null;
-  // The class header up to its body: "class X extends Y implements A, org.apache.camel.Processor {".
-  const header = text.slice(decl.index, text.indexOf('{', decl.index) < 0 ? undefined : text.indexOf('{', decl.index));
-  const impl = (header.match(/\bimplements\s+([\s\S]*)$/) || [])[1] || '';
-  const processor = /(^|[\s,.])Processor(\s*<[^>]*>)?\s*(,|$)/.test(impl.replace(/\s+/g, ' ').trim());
-  return { pkg, cls, kind: decl[1], line, component, processor };
+// Annotations that make a class a Spring bean, with its name as their value.
+const COMPONENTS = new Set(['Component', 'Service', 'Repository', 'Controller', 'RestController', 'Configuration', 'Named']);
+
+// Spring's name for a component without one: the class name with a lower-case first letter, but as
+// it is when it starts with two capitals (AMLCheck); Outer.Inner for a nested class.
+function defaultBeanName(qualified) {
+  return /^[A-Z]{2}/.test(qualified) ? qualified : qualified.charAt(0).toLowerCase() + qualified.slice(1);
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, mappedTypes, joinPaths, constantFields, typeAt, splitTop, textOf, findClass, findClassForBean, normaliseApi, stripComments, classInfo };
+// The types of a file with what makes them a component: each declaredTypes entry plus line, isPublic and
+// component: null or { name, explicit (false: Spring's default name), annotation, line }.
+// constant(name, type) gives the value of a constant; a name with an unknown one keeps it as ${name}.
+function componentTypes(src, constant = () => null) {
+  const code = stripComments(String(src || ''));
+  const lineOf = lineIndex(code);
+  const groups = annotationGroups(code);
+  return declaredTypes(code).map(t => {
+    const g = groups.find(x => t.declAt >= x.declOffset && t.declAt < x.bodyOffset);
+    const ann = g && g.annotations.find(a => COMPONENTS.has(a.name));
+    const name = ann ? mappingPaths(ann.args, n => constant(n, t.qualified))[0] : '';
+    const before = code.slice(0, t.declAt);
+    return {
+      ...t, line: lineOf(t.declAt), isPublic: /\bpublic\b[^;{}]*$/.test(before),
+      component: ann ? { name: name || defaultBeanName(t.qualified), explicit: !!name, annotation: ann.name, line: lineOf(ann.offset) } : null,
+    };
+  });
+}
+
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, mappedTypes, joinPaths, constantFields, typeAt, splitTop, textOf, findClass, findClassForBean, normaliseApi, stripComments, componentTypes };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();

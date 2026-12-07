@@ -1267,16 +1267,21 @@ test('routeBeans: the beans a route uses by name, at any depth, once each', () =
   assert.deepStrictEqual(defs.map(b => `${b.id}=${b.cls}`), ['refundLimitCheck=com.base.processor.RefundLimitCheck']);
 });
 
-test('Processor list: package, class, @Component and Camel Processor of the Java files under processor/', () => {
-  const { classInfo } = require('../public/shared/java');
-  const dir = path.join(SAMPLES, 'banking-api', 'src/main/java/com/base/processor');
-  const files = [];
-  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.java')) files.push(p); } };
-  walk(dir);
-  const rows = files.map(f => classInfo(fs.readFileSync(f, 'utf8')))
-    .map(i => `${i.pkg} ${i.cls} ${i.component ? i.component.name + (i.component.explicit ? '' : ' (default)') : '-'} ${i.processor ? 'Processor' : '-'}`)
-    .sort();
-  assert.deepStrictEqual(rows, [
+const componentRow = i => `${i.pkg} ${i.cls} ${i.component ? i.component.name + (i.component.explicit ? '' : ' (default)') + (i.component.annotation === 'Component' ? '' : ' @' + i.component.annotation) : '-'} ${i.processor ? 'Processor' : '-'}`;
+async function componentsIn(project, list) {
+  const mapper = require('../public/shared/mappings').createMapper({ files: Object.keys(project), read: async p => project[p] });
+  const rows = [];
+  for (const f of list || Object.keys(project)) rows.push(...await mapper.componentsOf(f));
+  return rows;
+}
+
+test('Processor list: package, class, component and Camel Processor of the demo files under processor/', async () => {
+  const root = path.join(SAMPLES, 'banking-api');
+  const project = {};
+  const walk = d => { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) walk(p); else project[p] = fs.readFileSync(path.join(root, p), 'utf8'); } };
+  walk('src');
+  const rows = await componentsIn(project, Object.keys(project).filter(p => p.startsWith('src/main/java/com/base/processor/')));
+  assert.deepStrictEqual(rows.map(componentRow).sort(), [
     'com.base.processor PaymentRequestCheck - Processor',
     'com.base.processor RefundLimitCheck - Processor',
     'com.base.processor ValidateSubmitProcessor - Processor',
@@ -1285,11 +1290,35 @@ test('Processor list: package, class, @Component and Camel Processor of the Java
     'com.base.processor.fraud FraudScoreProcessor fraudScore Processor',
     'com.base.processor.v1 SubmitProcessor submitProcessor Processor',  // subfolders v1, v2 too
     'com.base.processor.v2 SubmitProcessor - Processor',
+    'com.base.processor.v3 KYCCheck KYCCheck (default) @Service Processor',  // through BaseProcessor
+    'com.base.processor.v3 NotifyProcessor notifyCustomer Processor',        // name in a constant
   ]);
-  // value = "…", a fully qualified annotation, a commented-out one, and look-alike interfaces.
-  assert.deepStrictEqual(classInfo('package p;\n// @Component("old")\n@org.springframework.stereotype.Component(value = "x")\nclass A implements Serializable, org.apache.camel.Processor {}').component, { name: 'x', explicit: true, line: 3 });
-  assert.strictEqual(classInfo('package p;\nclass B implements ProcessorFactory, AsyncProcessorish {}').processor, false);
-  assert.deepStrictEqual(classInfo('// nothing here').cls, '');
+});
+
+test('components: names, annotations, several classes in a file, Processor through parents', async () => {
+  const rows = async (body, more = {}) => (await componentsIn({ 'p/A.java': 'package p;\n' + body, ...more }, ['p/A.java'])).map(r => componentRow(r).replace(/^p /, ''));
+  const P = 'implements Processor {}';
+  assert.deepStrictEqual(await rows('// @Component("old")\n@org.springframework.stereotype.Component(value = "x")\nclass A implements Serializable, org.apache.camel.Processor {}'), ['A x Processor']);
+  assert.deepStrictEqual(await rows('@Named("x") class A ' + P), ['A x @Named Processor']);
+  assert.deepStrictEqual(await rows('@Service\n@Qualifier("q")\nclass A ' + P), ['A a (default) @Service Processor']);
+  assert.deepStrictEqual(await rows('@Component class AMLCheck ' + P), ['AMLCheck AMLCheck (default) Processor']);
+  assert.deepStrictEqual(await rows('@ComponentScan("a.b") class Cfg {}'), ['Cfg - -']);
+  // Names in constants: of the class itself, another file, joined, and one that is not there.
+  const names = { 'q/N.java': 'package q;\npublic interface N { String BASE = "pay"; String SUBMIT = BASE + "Submit"; }' };
+  assert.deepStrictEqual(await rows('import q.N;\n@Component(N.SUBMIT) class A ' + P, names), ['A paySubmit Processor']);
+  assert.deepStrictEqual(await rows('@Component(A.ID) class A implements Processor { static final String ID = "own"; }'), ['A own Processor']);
+  assert.deepStrictEqual(await rows('@Component(Gone.ID) class A ' + P), ['A ${Gone.ID} Processor']);
+  // Several classes: the public one, and others that are a component or a Processor; plain helpers not.
+  assert.deepStrictEqual(await rows('class Helper {}\n@Component("x")\npublic class A { static class Plain {} @Component static class In ' + P + ' }\nclass Other ' + P),
+    ['A x -', 'A.In a.In (default) Processor', 'Other - Processor']);
+  // Through a parent class or interface of the repository; AsyncProcessor; not a Processor of something else.
+  const base = { 'p/Base.java': 'package p;\nabstract class Base<T> extends Root {}', 'p/Root.java': 'package p;\nclass Root implements Step {}', 'p/Step.java': 'package p;\ninterface Step extends org.apache.camel.Processor {}' };
+  assert.deepStrictEqual(await rows('class A extends Base<String> {}', base), ['A - Processor']);
+  assert.deepStrictEqual(await rows('class A implements AsyncProcessor {}'), ['A - Processor']);
+  assert.deepStrictEqual(await rows('import javax.annotation.processing.Processor;\nclass A ' + P), ['A - -']);
+  assert.deepStrictEqual(await rows('class A ' + P, { 'p/Processor.java': 'package p;\ninterface Processor {}' }), ['A - -']);
+  assert.deepStrictEqual(await rows('class A implements ProcessorFactory, AsyncProcessorish {}'), ['A - -']);
+  assert.deepStrictEqual(await rows('// nothing here'), []);
 });
 
 test('Components index: a class by its full name, by class name, and by bean name; never a guess', () => {

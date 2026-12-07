@@ -1,5 +1,7 @@
-// The endpoint mappings of a whole repository: like StoryZJava.findEndpoints for one file, plus what
+// The endpoint mappings and the components of a whole repository.
+// Mappings: like StoryZJava.findEndpoints for one file, plus what
 // needs other files: path constants (ApiPaths.SUBMIT) and mappings on interfaces and parent classes.
+// Components (Processor list): names in constants, and classes that are a Camel Processor through a parent.
 // Files are read only when something refers to them. Shared by the browser page and the Node tests.
 (function () {
 'use strict';
@@ -227,6 +229,44 @@ function createMapper({ files, read }) {
     return { rows, covers };
   }
 
+  // ---- Components ----
+
+  // Whether a type is a Camel Processor, itself or through its parent types in the repository.
+  async function isProcessor(ref, seen = new Set()) {
+    for (const name of ref.type.supers) {
+      const parent = await locateType(name, ref.file, ref.type.qualified);
+      if (parent) {
+        const id = `${parent.file.path}#${parent.type.qualified}`;
+        if (!seen.has(id) && seen.add(id) && await isProcessor(parent, seen)) return true;
+        continue;
+      }
+      // A library type: Camel's, unless it is written or imported from somewhere else.
+      const simple = name.split('.').pop();
+      if (!/^(Async)?Processor$|^AsyncProcessorSupport$/.test(simple)) continue;
+      const imported = name.includes('.') ? name : (ref.file.imports.find(i => !i.star && i.name.split('.').pop() === simple) || { name: 'org.apache.camel' }).name;
+      if (imported.startsWith('org.apache.camel')) return true;
+    }
+    return false;
+  }
+
+  // The classes of a file for the Processor list: the file's main type (public, else the first), and
+  // any other that is a component or a Processor: [{ pkg, cls (Outer.Inner), kind, line, component,
+  // processor, file }]; null when the file can't be read.
+  async function componentsOf(path) {
+    const file = await parse(path);
+    if (!file) return null;
+    const types = await evaluate(c => Java.componentTypes(file.src, c), file);
+    const top = types.filter(t => t.qualified === t.name);
+    const main = top.find(t => t.isPublic) || top[0];
+    const rows = [];
+    for (const type of types) {
+      const processor = type.kind !== 'interface' && await isProcessor({ file, type });
+      if (type !== main && !type.component && !processor) continue;
+      rows.push({ pkg: file.pkg, cls: type.qualified, kind: type.kind, line: type.line, component: type.component, processor, file: path });
+    }
+    return rows;
+  }
+
   // Rows of several files. A mapping on an interface or abstract class is dropped when a class in
   // these files implements it: that class has the row.
   function merge(results) {
@@ -238,7 +278,7 @@ function createMapper({ files, read }) {
     });
   }
 
-  return { rowsOf, merge };
+  return { rowsOf, merge, componentsOf };
 }
 
 const api = { createMapper };
