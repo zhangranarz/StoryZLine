@@ -890,6 +890,47 @@ function endpointRowsOf(result) {
   return epIndexes($('conn-url').value).filter(x => x.project === project && x.repo === repo).flatMap(x => x.rows.filter(r => r.file === path));
 }
 
+// ---- Files filled in by the tool (not typed), so they can be looked up again for another API ----
+
+// Remembered as { api, endpoint, files }: the API and Endpoint URL they were found for, and each file as
+// "box|file|URL". A file whose URL is no longer the same was changed by the user: it counts as typed.
+const endpointUrl = () => parts.find(p => p.key === 'endpoint').files[0].url.value.trim();
+const fileMark = (box, f) => [box.key, f.key, f.url.value.trim()].join('|');
+
+// Call after the box is refreshed: these files of it are the tool's.
+function rememberFilled(box, rows) {
+  const last = store.json('filled') || { files: [] };
+  const mine = box.files.map(f => fileMark(box, f));
+  const files = [...last.files.filter(m => !m.startsWith(box.key + '|') || mine.includes(m)), ...rows.filter(f => f.name.value.trim()).map(f => fileMark(box, f))];
+  store.set('filled', JSON.stringify({ api: $('api').value.trim(), endpoint: endpointUrl(), files: [...new Set(files)] }));
+}
+
+// Rebuilds a box after some of its files changed; a URL pasted or edited in another row stays.
+function refreshBox(box, changed) {
+  const keep = box.files.filter(f => !changed.includes(f)).map(f => [f, f.url.value]);
+  box.refresh();
+  for (const [f, url] of keep) f.url.value = url;
+}
+
+// With another API or Endpoint: takes out the files the tool filled in for the one before. The
+// Endpoint itself only with another API (withEndpoint: before it is looked up).
+function clearFilled(withEndpoint) {
+  const last = store.json('filled');
+  const api = $('api').value.trim();
+  if (!last || (last.api === api && last.endpoint === endpointUrl())) return;
+  if (!api && last.endpoint === endpointUrl()) return;  // no API: every mapping of the same Endpoint
+  for (const box of parts) {
+    if (box.key === 'endpoint' && !(withEndpoint && api && last.api !== api)) continue;
+    const old = box.files.filter(f => f.name.value.trim() && last.files.includes(fileMark(box, f)));
+    for (const f of old) {
+      if (f.row && f.row.querySelector('.file-remove')) box.removeFile(f, true);
+      else f.name.value = '';
+    }
+    if (old.length) refreshBox(box, old);
+  }
+  store.remove('filled');
+}
+
 // The eComm tab's Endpoint box filled in with a file of a repository.
 function fillEndpointBox(project, repo, file) {
   const box = parts.find(p => p.key === 'endpoint');
@@ -903,6 +944,8 @@ function fillEndpointBox(project, repo, file) {
   box.files[0].extSelect.value = '.java';
   box.files[0].ext.hidden = true;
   box.refresh();
+  clearFilled(false);
+  rememberFilled(box, box.files);
 }
 
 // Trace: the eComm tab's Endpoint box and API filled in from a row, ready to pull.
@@ -910,9 +953,9 @@ $('ep-table').addEventListener('click', e => {
   const b = e.target.closest('.ep-trace');
   if (!b || !repoScan) return;
   const r = epRows[Number(b.dataset.row)];
-  fillEndpointBox(repoScan.project, repoScan.repo, r.file);
   $('api').value = r.path;
   store.set('api', r.path);
+  fillEndpointBox(repoScan.project, repoScan.repo, r.file);
   showTab('api');
   $('files-section').open = true;
   setStatus(`Endpoint ${r.cls}.${r.method}() and path ${r.path} filled in. Add the other files if needed, then Pull from Bitbucket.`);
@@ -1377,6 +1420,7 @@ function fillRouteBox(project, repo, files, refFiles = null) {
   setXmlRows(box, 'route', files);
   if (refFiles) setXmlRows(box, 'routeRef', refFiles);
   box.refresh();
+  rememberFilled(box, box.files.filter(f => f.key === 'route' || refFiles));
 }
 
 function setXmlRows(box, key, files) {
@@ -1456,6 +1500,7 @@ function addReferenceRows(files) {
   const box = parts.find(p => p.key === 'route');
   const pathOf = f => [f.path.value.trim().replace(/^\/+|\/+$/g, ''), f.name.value.trim() + (f.name.value.trim().toLowerCase().endsWith('.xml') ? '' : '.xml')].filter(Boolean).join('/');
   const have = new Set(box.files.filter(f => f.key === 'routeRef' && f.name.value.trim()).map(pathOf));
+  const added = [];
   for (const { file } of files) {
     if (have.has(file)) continue;
     let row = box.files.find(f => f.key === 'routeRef' && !f.name.value.trim());
@@ -1467,8 +1512,10 @@ function addReferenceRows(files) {
     row.extSelect.value = '.xml';
     row.ext.hidden = true;
     have.add(file);
+    added.push(row);
   }
-  box.refresh();
+  refreshBox(box, added);
+  rememberFilled(box, added);
 }
 
 // During Pull: the route files the pulled Endpoint Files' routes call (for the API's Endpoint
@@ -1507,28 +1554,6 @@ async function addCalledRouteFiles(results, apiPath, conn) {
 // ---- The APIController box, filled in from the Endpoint during Pull ----
 
 const apictlRows = () => parts.find(p => p.key === 'apictl').files;
-// What the tool filled in last, and for which Endpoint and API: { for, api, controller } with the two
-// files as "path/name". A value still the same may be replaced; anything else was typed by the user.
-const rowText = f => (f.name.value.trim() ? `${f.path.value.trim()}/${f.name.value.trim()}` : '');
-const apictlFor = () => JSON.stringify([parts.find(p => p.key === 'endpoint').files[0].url.value.trim(), $('api').value.trim()]);
-
-// Before Pull: takes out the files filled in for another Endpoint or API.
-function clearOldApictl() {
-  const last = store.json('autoApictl');
-  if (!last || last.for === apictlFor()) return;
-  store.remove('autoApictl');
-  const old = apictlRows().filter(f => last[f.key] && rowText(f) === last[f.key]);
-  for (const f of old) f.name.value = '';
-  if (old.length) refreshApictl(old);
-}
-
-// Rebuilds the URLs of the changed rows; a URL pasted or edited in the other row stays.
-function refreshApictl(changed) {
-  const keep = apictlRows().filter(f => !changed.includes(f)).map(f => [f, f.url.value]);
-  parts.find(p => p.key === 'apictl').refresh();
-  for (const [f, url] of keep) f.url.value = url;
-}
-
 // After the Endpoint and Route files are pulled: the empty API and Controller Files, found from the
 // Endpoint's code (Mappings.behindEndpoint), filled in and pulled into `results`. Returns a line of HTML, or ''.
 async function addApiController(results, apiPath, conn) {
@@ -1575,8 +1600,8 @@ async function addApiController(results, apiPath, conn) {
   }
   box.$('project').value = project;
   box.$('repo').value = repo;
-  refreshApictl(filled.map(x => x.f));
-  store.set('autoApictl', JSON.stringify({ for: apictlFor(), ...(store.json('autoApictl') || {}), ...Object.fromEntries(filled.map(({ f }) => [f.key, rowText(f)])) }));
+  refreshBox(box, filled.map(x => x.f));
+  rememberFilled(box, filled.map(x => x.f));
   results.push(...await Promise.all(filled.map(({ f, hit }) => fetchFile({ key: f.key, label: f.label, url: hit.path, part: box }, cfg, conn))));
   return `APIController: ${filled.map(({ f }) => f.title).join(' and ')} filled in and pulled: ${filled.map(({ hit }) => `<code>${esc(hit.path.split('/').pop())}</code> (${HOW[hit.how]})`).join(', ')}.${several}`;
 }
@@ -1719,6 +1744,7 @@ $('form').addEventListener('submit', async e => {
     $(!conn.baseUrl ? ($('conn-url').hidden ? 'conn-url-select' : 'conn-url') : !conn.user ? 'conn-user' : 'conn-pass').focus();
     return;
   }
+  clearFilled(true);
   // An API but no Endpoint File: look it up in the Endpoint index first (stops if not one clear file).
   const epBox = parts.find(p => p.key === 'endpoint');
   let said = false;  // this Pull has shown a message: what comes later is added to it
@@ -1737,7 +1763,6 @@ $('form').addEventListener('submit', async e => {
       if (routes) { showFindResult(routes); said = true; }
     }
   }
-  clearOldApictl();
   const chosen = parts.flatMap(p => p.fileUrls()).filter(c => c.part.key !== 'repoScan');
   if (!chosen.length) {
     setStatus('Fill in the API, or the Endpoint File.', true);
@@ -1823,6 +1848,7 @@ $('form').addEventListener('submit', async e => {
         box.files[0].extSelect.value = '.java';
         box.files[0].ext.hidden = true;
         box.refresh();
+        rememberFilled(box, box.files);
       }
     }
 
