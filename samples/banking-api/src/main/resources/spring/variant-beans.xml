@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo Spring beans for StoryZLine: a parent in another file, an alias, and profiles. Invented, not a real application's. -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+
+    <!-- The class comes from its parent, in refund-beans.xml. -->
+    <bean id="vipRefundCheck" parent="refundLimitCheck"/>
+    <alias name="vipRefundCheck" alias="goldRefundCheck"/>
+
+    <!-- One id, another class per profile: not a duplicate. -->
+    <beans profile="v1">
+        <bean id="submitGateway" class="com.base.processor.v1.SubmitProcessor"/>
+    </beans>
+    <beans profile="v2">
+        <bean id="submitGateway" class="com.base.processor.v2.SubmitProcessor"/>
+    </beans>
+</beans>

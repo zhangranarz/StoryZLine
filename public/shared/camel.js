@@ -164,21 +164,60 @@
     return { steps: result, followed };
   }
 
-  // Spring bean definitions in a file: <bean id="x" class="a.b.C"/> (also <beans:bean>, and the
-  // names in name="x, y"): [{ id, cls, line }].
-  function parseBeans(src) {
-    const beans = [];
-    const walk = node => {
+  // Spring bean definitions as written in a file: <bean id="x" class="a.b.C"/> (also <beans:bean>, and
+  // the names in name="x, y"), <bean id="x" parent="y"/> and <alias name="y" alias="x"/>:
+  // [{ id, cls, parent, aliasOf, profile, line }]. profile: of the <beans profile="…"> around it.
+  function beanDefs(src) {
+    const defs = [];
+    const walk = (node, profile) => {
       for (const c of node.children) {
-        if (c.name === 'bean' && c.attrs.class) {
-          const ids = [c.attrs.id, ...String(c.attrs.name || '').split(/[\s,;]+/)].filter(Boolean);
-          for (const id of [...new Set(ids)]) beans.push({ id, cls: c.attrs.class.trim(), line: c.line });
+        const { id, name, parent, alias } = c.attrs;
+        if (c.name === 'bean' && (c.attrs.class || parent)) {
+          const ids = [id, ...String(name || '').split(/[\s,;]+/)].filter(Boolean);
+          for (const x of new Set(ids)) defs.push({ id: x, cls: (c.attrs.class || '').trim(), parent: parent || '', aliasOf: '', profile, line: c.line });
+        } else if (c.name === 'alias' && name && alias) {
+          defs.push({ id: alias, cls: '', parent: '', aliasOf: name, profile, line: c.line });
         }
-        walk(c);
+        const own = c.name === 'beans' && c.attrs.profile ? c.attrs.profile.trim().split(/[\s,;]+/).join(', ') : '';
+        walk(c, [profile, own].filter(Boolean).join(' & '));
       }
     };
-    walk(parseXml(src));
-    return beans;
+    walk(parseXml(src), '');
+    return defs;
+  }
+
+  // Two profile texts that can be active together: either has none, or they share a name.
+  const profilesMeet = (a, b) => !a || !b || a.split(/, | & /).some(x => b.split(/, | & /).includes(x));
+
+  // The definitions of one or more files (each with its own .file), with the class of a bean that has
+  // only a parent, and of an alias, taken from the bean it names: in the same file first, and of a
+  // profile that can be active with it. Adds via ('', 'parent' or 'alias'), chain (the files
+  // of the beans it went through, without its own); cls stays '' when that bean is not there.
+  function resolveBeans(defs) {
+    const byId = new Map();
+    for (const d of defs) byId.set(d.id, [...(byId.get(d.id) || []), d]);
+    const origin = (d, trail) => {
+      const name = d.aliasOf || (d.cls ? '' : d.parent);
+      if (!name) return [d];
+      const fits = (byId.get(name) || []).filter(x => !trail.includes(x) && profilesMeet(x.profile, d.profile));
+      for (const next of [...fits.filter(x => x.file === d.file), ...fits.filter(x => x.file !== d.file)]) {
+        const path = origin(next, [...trail, next]);
+        if (path) return [d, ...path];
+      }
+      return null;
+    };
+    return defs.map(d => {
+      const path = origin(d, [d]);
+      return {
+        ...d, cls: path ? path[path.length - 1].cls : '', via: d.aliasOf ? 'alias' : d.cls ? '' : 'parent',
+        chain: path ? [...new Set(path.slice(1).map(x => x.file))].filter(x => x !== d.file) : [],
+      };
+    });
+  }
+
+  // The beans of one file whose class is known.
+  function parseBeans(src) {
+    return resolveBeans(beanDefs(src)).filter(b => b.cls);
   }
 
   // The bean a step uses: { name } to look up in the bean definitions, or { cls } when the step names
@@ -230,7 +269,7 @@
     return out;
   }
 
-  const api = { parseXml, parseRoutes, followRoutes, fromUris, internalName, beanCall, parseBeans, beanRef, routeCalls, routeBeans };
+  const api = { parseXml, parseRoutes, followRoutes, fromUris, internalName, beanCall, beanDefs, resolveBeans, profilesMeet, parseBeans, beanRef, routeCalls, routeBeans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZCamel = api;
 })();

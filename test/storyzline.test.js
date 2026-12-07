@@ -1447,3 +1447,29 @@ test('a bean class is found anywhere in the repository, whatever module the XML 
   assert.strictEqual(find(xml, 'org.lib.Nothing'), null);
   assert.strictEqual(find(xml, '${my.class}'), null);
 });
+
+test('beans: class from a parent or behind an alias, in other files too, and profiles', () => {
+  const load = files => Camel.resolveBeans(Object.entries(files).flatMap(([file, xml]) => Camel.beanDefs(xml).map(d => ({ ...d, file }))));
+  const show = b => [b.id, b.cls, b.via, b.profile, b.file, b.chain.join('+')].join(' | ');
+  assert.deepStrictEqual(load({
+    'a.xml': '<beans><bean id="child" parent="base"/><bean id="own" parent="base" class="x.Own"/><alias name="child" alias="nick"/><alias name="gone" alias="lost"/><bean parent="base"/></beans>',
+    'b.xml': '<beans><bean id="base" parent="root" abstract="true"/><bean id="loop1" parent="loop2"/><bean id="loop2" parent="loop1"/></beans>',
+    'c.xml': '<beans><bean id="root" class="x.Root"/></beans>',
+  }).map(show), [
+    'child | x.Root | parent |  | a.xml | b.xml+c.xml',
+    'own | x.Own |  |  | a.xml | ',
+    'nick | x.Root | alias |  | a.xml | b.xml+c.xml',
+    'lost |  | alias |  | a.xml | ',
+    'base | x.Root | parent |  | b.xml | c.xml',
+    'loop1 |  | parent |  | b.xml | ',
+    'loop2 |  | parent |  | b.xml | ',
+    'root | x.Root |  |  | c.xml | ',
+  ]);
+  // A child takes the parent of its own profile.
+  const p = load({ 'p.xml': '<beans><beans profile="dev, test"><bean id="base" class="x.Dev"/></beans><beans profile="prod"><bean id="base" class="x.Prod"/><bean id="c" parent="base"/></beans></beans>' });
+  assert.deepStrictEqual(p.map(b => [b.id, b.cls, b.profile]), [['base', 'x.Dev', 'dev, test'], ['base', 'x.Prod', 'prod'], ['c', 'x.Prod', 'prod']]);
+  assert.deepStrictEqual([['', ''], ['dev', ''], ['dev, test', 'test'], ['dev', 'prod'], ['!prod', 'prod']].map(x => Camel.profilesMeet(...x)), [true, true, true, false, false]);
+  assert.deepStrictEqual(Camel.parseBeans('<beans><bean id="a" class="x.A"/><alias name="a" alias="b"/><bean id="c" parent="nowhere"/></beans>').map(b => b.id + '=' + b.cls), ['a=x.A', 'b=x.A']);
+  // A Camel step is not a definition.
+  assert.deepStrictEqual(Camel.beanDefs('<route><from uri="direct:a"/><bean ref="x" method="m" id="step"/></route>'), []);
+});

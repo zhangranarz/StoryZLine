@@ -813,7 +813,7 @@ const rmIndexes = baseUrl => savedIndexes('storyzline.' + rmIndexKey(baseUrl, ''
 // The Beans list, saved the same way: bean ids -> the XML file that defines them, for the Reference Files.
 const bmIndexKey = (baseUrl, project, repo) => 'bm' + epIndexKey(baseUrl, project, repo).slice(2);
 function saveBmIndex(scan, rows) {
-  const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(), rows: rows.map(({ id, cls, line, file }) => ({ id, cls, line, file })) };
+  const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(), rows: rows.filter(r => r.cls).map(({ id, cls, line, file, profile, chain }) => ({ id, cls, line, file, profile, chain })) };
   store.set(bmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
 }
 const bmIndexes = baseUrl => savedIndexes('storyzline.' + bmIndexKey(baseUrl, '', '').slice(0, -1));
@@ -989,7 +989,7 @@ async function mapRoutes() {
       const routes = Camel.parseRoutes(res.content);
       if (!routes.length) noRoute++;
       for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
-      for (const b of Camel.parseBeans(res.content)) bmRows.push({ id: b.id, cls: b.cls, line: b.line, file, browse: res.loc.browseUrl });
+      for (const b of Camel.beanDefs(res.content)) bmRows.push({ ...b, file, browse: res.loc.browseUrl });
     }
   };
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
@@ -1001,6 +1001,8 @@ async function mapRoutes() {
   for (const r of rmRows) for (const u of new Set(r.froms)) seen.set(u, (seen.get(u) || 0) + 1);
   for (const r of rmRows) r.dups = r.froms.filter(u => seen.get(u) > 1);
   drawRouteTable(scan);
+  // Parents and aliases can name a bean of another file.
+  bmRows = Camel.resolveBeans(bmRows);
   // With a Path, classes are still looked up in the whole repository.
   scan.classes = bmRows.length ? await classFinder({ project: scan.project, repo: scan.repo }, conn) : { find: () => null, complete: true };
   if (run !== rmRun) return;
@@ -1164,12 +1166,12 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
   bmFilesRead = filesRead;
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   bmRows.sort((a, b) => byText(a.id, b.id) || byText(a.file, b.file));
-  const count = new Map();
-  for (const r of bmRows) count.set(r.id, (count.get(r.id) || 0) + 1);
+  const sameId = new Map();
+  for (const r of bmRows) sameId.set(r.id, [...(sameId.get(r.id) || []), r]);
   const procs = pmRows.filter(p => p.cls).map(p => ({ ...p, fqcn: p.pkg ? `${p.pkg}.${p.cls}` : p.cls }));
   const cloud = Loc.isCloud(scan.cfg);
   for (const r of bmRows) {
-    r.dup = count.get(r.id) > 1;
+    r.dup = sameId.get(r.id).some(x => x !== r && Camel.profilesMeet(x.profile, r.profile));
     // found: 'yes' (how: module, repo, name or processor), 'several', 'no', 'unknown' (the file list is
     // not complete) or 'nopath' (not a class name, e.g. a placeholder).
     let hit = scan.classes.find(r.file, r.cls);
@@ -1191,9 +1193,9 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
   ].filter(Boolean).map(x => ' ' + x).join('');
   $('bm-table').querySelector('tbody').innerHTML = bmRows.map(r => `
     <tr>
-      <td><code>${esc(r.id)}</code>${r.dup ? ' <span class="pill dup" title="Another bean has the same id">duplicate</span>' : ''}</td>
-      <td><code>${esc(r.cls)}</code></td>
-      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>${tag(r)}`
+      <td><code>${esc(r.id)}</code>${r.dup ? ' <span class="pill dup" title="Another bean has the same id">duplicate</span>' : ''}${r.profile ? ` <span class="rf-tag" title="Only with this Spring profile">profile ${esc(r.profile)}</span>` : ''}</td>
+      <td>${r.cls ? `<code>${esc(r.cls)}</code>` : ''}${r.via ? ` <small>${r.cls ? '' : 'no class: '}${r.via === 'alias' ? 'alias of' : r.cls ? 'from parent' : 'parent'} <code>${esc(r.aliasOf || r.parent)}</code>${r.cls ? '' : ' is not in these files'}</small>` : ''}</td>
+      <td>${!r.cls ? '<span class="none">—</span>' : r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>${tag(r)}`
         : r.found === 'several' ? `<span class="rf-note bad" title="${esc(r.others.join(', '))}">${r.others.length} classes of this name, in other packages</span>`
         : r.found === 'no' ? '<span class="rf-note bad">not in the repository</span>'
         : r.found === 'unknown' ? '<span class="rf-note">not found (the file list is incomplete)</span>'
@@ -1203,12 +1205,14 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
   $('bm-table').hidden = !bmRows.length;
   $('bm-copy').hidden = !bmRows.length;
   const missing = bmRows.filter(r => r.found === 'no').length;
+  const orphans = bmRows.filter(r => !r.cls).length;
   const elsewhere = bmRows.filter(r => r.how === 'repo').length;
   const dups = new Set(bmRows.filter(r => r.dup).map(r => r.id)).size;
   $('bm-state').textContent = `${bmRows.length} bean${bmRows.length === 1 ? '' : 's'} in ${filesRead} file${filesRead === 1 ? '' : 's'}`;
   $('bm-state').className = 'state' + (bmRows.length && !missing ? ' ok' : '');
   const text = [
     !bmRows.length ? 'No <bean id="…" class="…"> in these XML files.' : '',
+    orphans ? `${orphans} bean${orphans === 1 ? ' names' : 's name'} a parent or aliased bean that is not in these files.` : '',
     elsewhere ? `${elsewhere} Java file${elsewhere === 1 ? ' is' : 's are'} in another module than the XML file (marked).` : '',
     missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file anywhere in this repository (a library class, or another repository).` : '',
     dups ? `${dups} bean id${dups === 1 ? ' is' : 's are'} defined more than once (marked).` : '',
@@ -1219,8 +1223,8 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
 }
 
 $('bm-copy').addEventListener('click', async () => {
-  const text = [['Bean Id', 'Class', 'Java file', 'Found', 'Defined in', 'Line'],
-    ...bmRows.map(r => [r.id, r.cls, r.java, r.how || r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+  const text = [['Bean Id', 'Profile', 'Class', 'Class from', 'Java file', 'Found', 'Defined in', 'Line'],
+    ...bmRows.map(r => [r.id, r.profile, r.cls, r.via ? `${r.via} ${r.aliasOf || r.parent}` : '', r.java, r.how || r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${bmRows.length} beans copied (tab-separated, pastes into Excel).`);
@@ -1412,9 +1416,12 @@ function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows
   const pulledBeanFiles = new Set(pulledRows.map(r => r.file));
   if (bix) {
     for (const name of [...new Set(visited.flatMap(r => r.beans || []))]) {
-      const def = bix.rows.find(b => b.id === name);
-      if (!def || skip.has(def.file) || pulledBeanFiles.has(def.file)) continue;
-      byFile.set(def.file, [...new Set([...(byFile.get(def.file) || []), `bean ${name}`])]);
+      // The first definition, and those of other profiles; with the files of their parents.
+      const defs = bix.rows.filter((b, i, all) => b.id === name && (b.profile || all.findIndex(x => x.id === name) === i));
+      for (const file of new Set(defs.flatMap(d => [d.file, ...(d.chain || [])]))) {
+        if (skip.has(file) || pulledBeanFiles.has(file)) continue;
+        byFile.set(file, [...new Set([...(byFile.get(file) || []), `bean ${name}`])]);
+      }
     }
   }
   for (const t of reached) if (!skip.has(t.file)) byFile.set(t.file, [...new Set([...(byFile.get(t.file) || []), t.id || t.from])]);
@@ -1798,7 +1805,13 @@ function render(results, apiPath, handlers = {}) {
   // Spring <bean id class> definitions in any Route or Reference File: bean names -> classes, whose
   // Java files (Processors) are pulled when the selected row's Route flow uses them.
   view.beans = new Map();
-  for (const { f, i } of allOk) for (const b of Camel.parseBeans(f.content)) if (!view.beans.has(b.id)) view.beans.set(b.id, { ...b, file: i });
+  // Definitions of other profiles with another class are kept as alts.
+  for (const b of Camel.resolveBeans(allOk.flatMap(({ f, i }) => Camel.beanDefs(f.content).map(d => ({ ...d, file: i }))))) {
+    if (!b.cls) continue;
+    const first = view.beans.get(b.id);
+    if (!first) view.beans.set(b.id, { ...b, alts: [] });
+    else if (!Camel.profilesMeet(first.profile, b.profile) && ![first, ...first.alts].some(x => x.cls === b.cls)) first.alts.push(b);
+  }
   view.procs = new Map();  // by project/repo/path: { cls, simple, path, def, methods, state, file? }
   view.rowProcs = [];      // the selected row's, one tab each in the Processor pane
   view.procTab = 0;
@@ -2072,14 +2085,22 @@ function drawRouteFlow() {
       const hint = !ixs.length || ixs.some(x => !x.all) ? '; scan the repository in the Repository tab (Components › Processor) to search its classes' : ', nor a class of that name';
       return ` <span class="rf-note bad">no &lt;bean id="${esc(r.name)}" class="…"&gt; in the pulled files, nor a @Component of that name in the Components index${hint}</span>`;
     }
+    // The same id in other profiles, with another class: each gets its link too.
+    const profile = d => (d.profile ? ` <span class="rf-tag" title="Only with this Spring profile">profile ${esc(d.profile)}</span>` : '');
+    const others = (def.alts || []).map(d => {
+      const q = procFor(d, r.method);
+      if (q.pane) return ` <a href="#" class="rf-link" data-pane="${q.pane}" data-line="1">→ ${esc(q.simple)}</a>${profile(d)}`;
+      if (q.path && !view.rowProcs.includes(q)) view.rowProcs.push(q);
+      return ` <a href="#" class="rf-proc" data-proc="${esc(q.key)}" title="${esc(q.cls)}">→ class ${esc(q.simple)}</a>${profile(d)}${q.state === 'error' ? ` <span class="rf-note bad">${esc(q.file.error)}</span>` : ''}`;
+    }).join('');
     const p = procFor(def, r.method);
     if (!refs.has(uri) || refs.get(uri).missing) refs.set(uri, { uri, kind: 'bean', from: s, hit: { ...def, p }, missing: p.state === 'error' || p.state === 'nopath' });
-    if (p.pane) return methodLink || ` <a href="#" class="rf-link" data-pane="${p.pane}" data-line="1">→ ${esc(p.simple)}</a>`;
+    if (p.pane) return (methodLink || ` <a href="#" class="rf-link" data-pane="${p.pane}" data-line="1">→ ${esc(p.simple)}</a>`) + profile(def) + others;
     if (p.path && !view.rowProcs.includes(p)) view.rowProcs.push(p);
     const state = p.state === 'loading' ? ' <span class="rf-note">pulling…</span>'
       : p.state === 'error' ? ` <span class="rf-note bad">${esc(p.file.error)}</span>`
       : p.state === 'nopath' ? ' <span class="rf-note bad">can\'t tell where its Java file is</span>' : '';
-    return `${methodLink} <a href="#" class="rf-proc" data-proc="${esc(p.key)}" title="${esc(p.cls)}">→ class ${esc(p.simple)}</a>${def.byName || p.via === 'name' ? ' <span class="rf-tag" title="Matched by class name only: check it is the right class">by name</span>' : ''}${state}`;
+    return `${methodLink} <a href="#" class="rf-proc" data-proc="${esc(p.key)}" title="${esc(p.cls)}">→ class ${esc(p.simple)}</a>${def.byName || p.via === 'name' ? ' <span class="rf-tag" title="Matched by class name only: check it is the right class">by name</span>' : ''}${profile(def)}${state}${others}`;
   };
   const stepHtml = s => {
     steps++;
@@ -2143,7 +2164,7 @@ function referenceCheck(refs, at, how) {
         : p.state === 'pane' ? ` <span class="rf-tag">${esc(p.pane)}</span>`
         : p.state === 'error' ? ` <span class="rf-note bad">Java file not found: ${esc(p.path)}</span>`
         : ' <span class="rf-note bad">can\'t tell where its Java file is</span>';
-      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@Component'}</span>` : h.id !== h.cls ? ` (&lt;bean&gt; ${at(h.file, h.line)})` : ''}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
+      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@Component'}</span>` : h.id !== h.cls ? ` (&lt;${h.via === 'alias' ? 'alias' : 'bean'}&gt; ${at(h.file, h.line)}${h.via === 'parent' ? `, class from parent <code>${esc(h.parent)}</code>` : ''})` : ''}${(h.alts || []).map(d => `; profile ${esc(d.profile)}: class <code>${esc(d.cls)}</code>`).join('')}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
         : r.several ? `<span class="rf-note bad">${r.several.length} classes fit the name: ${esc(r.several.join(', '))}</span>`
         : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files, nor a @Component or class of that name</span>';
     } else {
