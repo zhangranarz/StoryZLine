@@ -210,6 +210,39 @@
     return [...root, 'src', 'main', 'java', ...parts].join('/') + '.java';
   }
 
+  // Looks classes up in a repository's whole file list. The result is a function (xmlPath, className) ->
+  //   { path, how: 'module', others }  in the module of the XML file (see javaPathFor)
+  //   { path, how: 'repo', others }    same package and class in another module; of several, the
+  //                                    nearest to the XML file (others: the rest)
+  //   { path, how: 'name' }            the only class of that name, in another package
+  //   { several: [paths] }             more than one class of that name: not a choice to make here
+  //   null                             no such class. Test files count only when there is nothing else.
+  function javaFinder(paths) {
+    const byName = new Map();
+    for (const p of paths) {
+      if (!/\.java$/.test(p)) continue;
+      const name = p.slice(p.lastIndexOf('/') + 1);
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(p);
+    }
+    const notTests = list => { const main = list.filter(p => !isTestFile(p)); return main.length ? main : list; };
+    return (xmlPath, className) => {
+      const expected = javaPathFor(xmlPath, className);
+      if (!expected) return null;
+      const parts = className.trim().split('$')[0].split('.');
+      const name = parts[parts.length - 1] + '.java';
+      const all = byName.get(name) || [];
+      const rel = parts.slice(0, -1).join('/') + '/' + name;
+      const same = parts.length > 1 ? all.filter(p => p === rel || p.endsWith('/' + rel)) : [];
+      if (all.includes(expected)) return { path: expected, how: 'module', others: same.filter(p => p !== expected && !isTestFile(p)) };
+      const near = p => { const a = p.split('/'), b = xmlPath.split('/'); let n = 0; while (n < a.length && a[n] === b[n]) n++; return n; };
+      const [path, ...others] = notTests(same).sort((a, b) => near(b) - near(a) || a.localeCompare(b));
+      if (path) return { path, how: 'repo', others };
+      const named = notTests(all);
+      return named.length === 1 ? { path: named[0], how: 'name', others: [] } : named.length ? { several: named } : null;
+    };
+  }
+
   // A cheap authenticated request that confirms the URL and login work.
   function loginCheckUrl(cfg) {
     checkBaseUrl(cfg);
@@ -284,7 +317,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, fileListUrl, parseFileList, filesInFolders, isTestFile,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, isTestFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;

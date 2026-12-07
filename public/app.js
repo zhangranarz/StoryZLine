@@ -598,6 +598,39 @@ function setRepoStatus(text, isError = false) {
   $('repo-status').className = isError ? 'error' : '';
 }
 
+// Every file of a repository, or of a folder in it: { files, capped }. Throws an Error (with .status
+// for a Bitbucket reply) when it can't be listed.
+async function listFiles({ project, repo, ref = '', folder = '' }, conn, onPage = () => {}) {
+  const cfg = { ...conn, project, repo };
+  const files = [];
+  let url = Loc.fileListUrl({ project, repo, ref, folder }, cfg);
+  while (url && files.length < MAX_REPO_FILES) {
+    onPage(files.length);
+    const reply = await post('/api/get', { url, connection: conn });
+    const problem = Loc.responseProblem(reply, `Not found: ${project}/${repo}${folder ? '/' + folder : ''}. Check Project, Repository and Path.`);
+    if (problem) throw Object.assign(new Error(problem), { status: reply.status });
+    const page = Loc.parseFileList(reply.body, url, Loc.isCloud(cfg), folder);
+    files.push(...page.files);
+    url = page.next;
+  }
+  return { files, capped: files.length >= MAX_REPO_FILES };
+}
+
+// Finds classes anywhere in a repository: { find (see Loc.javaFinder), complete }. The file list is
+// fetched once and kept until that repository is scanned again; complete is false when it is cut
+// off or could not be fetched.
+const finders = new Map();
+const finderKey = (conn, project, repo, ref) => [conn.baseUrl, conn.user, project, repo, ref || ''].join('|');
+function classFinder(where, conn) {
+  const key = finderKey(conn, where.project, where.repo, where.ref);
+  if (!finders.has(key)) {
+    finders.set(key, listFiles({ ...where, folder: '' }, conn)
+      .then(r => ({ find: Loc.javaFinder(r.files), complete: !r.capped }))
+      .catch(() => { finders.delete(key); return { find: () => null, complete: false }; }));
+  }
+  return finders.get(key);
+}
+
 $('repo-form').addEventListener('submit', async e => {
   e.preventDefault();
   const conn = connection();
@@ -614,24 +647,11 @@ $('repo-form').addEventListener('submit', async e => {
   const cfg = { ...conn, project, repo };
   const where = `${project}/${repo}${folder ? '/' + folder : ''}`;
   $('repo-go').disabled = true;
-  const files = [];
+  let files, capped;
   try {
-    let url = Loc.fileListUrl({ project, repo, ref: '', folder }, cfg);
-    while (url) {
-      setRepoStatus(`Scanning ${where}… ${files.length} files`);
-      const reply = await post('/api/get', { url, connection: conn });
-      const problem = Loc.responseProblem(reply, `Not found: ${where}. Check Project, Repository and Path.`);
-      if (problem) {
-        if (reply.status === 401) { loggedIn = false; updateState(); }
-        setRepoStatus(problem, true);
-        return;
-      }
-      const page = Loc.parseFileList(reply.body, url, Loc.isCloud(cfg), folder);
-      files.push(...page.files);
-      url = page.next;
-      if (files.length >= MAX_REPO_FILES) { url = null; break; }
-    }
+    ({ files, capped } = await listFiles({ project, repo, folder }, conn, n => setRepoStatus(`Scanning ${where}… ${n} files`)));
   } catch (err) {
+    if (err.status === 401) { loggedIn = false; updateState(); }
     setRepoStatus(err.message, true);
     return;
   } finally {
@@ -640,7 +660,9 @@ $('repo-form').addEventListener('submit', async e => {
   loggedIn = true;
   updateState();
   repoScan = { project, repo, folder, files, cfg, open: new Set() };
-  const capped = files.length >= MAX_REPO_FILES;
+  // A fresh list for class lookups: this one when it is the whole repository, else fetched when needed.
+  for (const k of finders.keys()) if (k.startsWith(finderKey(conn, project, repo, ''))) finders.delete(k);
+  if (!folder) finders.set(finderKey(conn, project, repo, ''), Promise.resolve({ find: Loc.javaFinder(files), complete: !capped }));
   setRepoStatus(`Scanned ${where}: ${files.length} file${files.length === 1 ? '' : 's'}${capped ? ` (stopped at ${MAX_REPO_FILES}; scan a folder with Path)` : ''}.`, capped);
   $('repo-subs').hidden = false;
   showRepoSub(store.get('repoSub') || 'folders');
@@ -979,6 +1001,9 @@ async function mapRoutes() {
   for (const r of rmRows) for (const u of new Set(r.froms)) seen.set(u, (seen.get(u) || 0) + 1);
   for (const r of rmRows) r.dups = r.froms.filter(u => seen.get(u) > 1);
   drawRouteTable(scan);
+  // With a Path, classes are still looked up in the whole repository.
+  scan.classes = bmRows.length ? await classFinder({ project: scan.project, repo: scan.repo }, conn) : { find: () => null, complete: true };
+  if (run !== rmRun) return;
   drawBeanTable(scan, list.length - failed.length);
   bmDone = true;
   saveBmIndex(scan, bmRows);
@@ -1131,15 +1156,12 @@ $('bm-subtabs').addEventListener('keydown', e => {
 });
 showBmSub(store.get('bmSub') || 'bean');
 
-// Each bean's Java file is worked out as for the Processor pane (the XML's module: before src/main,
-// then src/main/java and the package) and looked up in the scanned file list. Not there: the class
-// is looked up in the Processor list (same package and class, else the only class of that name).
+// Each bean's class is looked up in the whole repository, whatever its module (Loc.javaFinder), and by
+// the package and class written in the files of the Processor list, for a file in an unusual folder.
 let bmFilesRead = 0;
 let bmDone = false;  // the Bean list is complete (so it can be drawn again when the Processor list is)
 function drawBeanTable(scan, filesRead = bmFilesRead) {
   bmFilesRead = filesRead;
-  const have = new Set(scan.files);
-  const inScan = p => !scan.folder || p.startsWith(scan.folder + '/');
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   bmRows.sort((a, b) => byText(a.id, b.id) || byText(a.file, b.file));
   const count = new Map();
@@ -1148,44 +1170,47 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
   const cloud = Loc.isCloud(scan.cfg);
   for (const r of bmRows) {
     r.dup = count.get(r.id) > 1;
-    r.java = Loc.javaPathFor(r.file, r.cls);
-    r.found = r.java ? (have.has(r.java) ? 'yes' : inScan(r.java) ? 'no' : 'outside') : 'nopath';
-    r.via = '';
-    try { r.javaUrl = r.java ? Loc.resolveLocation(r.java, scan.cfg).browseUrl : ''; } catch { r.javaUrl = ''; }
-    if (r.found === 'no') {
-      const simple = r.cls.split('.').pop().split('$')[0];
-      const sameName = procs.filter(p => p.cls === simple);
-      const p = procs.find(x => x.fqcn === r.cls.split('$')[0]) || (sameName.length === 1 ? sameName[0] : null);
-      if (p) {
-        r.found = 'yes';
-        r.via = p.fqcn === r.cls.split('$')[0] ? 'class' : 'name';
-        r.java = p.file;
-        r.javaUrl = `${p.browse}${p.line ? (cloud ? '#lines-' : '#') + p.line : ''}`;
-      }
+    // found: 'yes' (how: module, repo, name or processor), 'several', 'no', 'unknown' (the file list is
+    // not complete) or 'nopath' (not a class name, e.g. a placeholder).
+    let hit = scan.classes.find(r.file, r.cls);
+    if (!hit || hit.how === 'name' || hit.several) {
+      const p = procs.find(x => x.fqcn === r.cls.split('$')[0]);
+      if (p) hit = { path: p.file, how: 'processor', others: [] };
     }
+    r.found = !Loc.javaPathFor(r.file, r.cls) ? 'nopath' : hit && hit.path ? 'yes' : hit ? 'several' : scan.classes.complete ? 'no' : 'unknown';
+    r.how = r.found === 'yes' ? hit.how : '';
+    r.java = r.found === 'yes' ? hit.path : '';
+    r.others = hit ? hit.several || hit.others : [];
+    try { r.javaUrl = r.java ? Loc.resolveLocation(r.java, scan.cfg).browseUrl : ''; } catch { r.javaUrl = ''; }
   }
+  const tag = r => [
+    r.how === 'repo' ? `<span class="rf-tag" title="${esc(r.java)}">other module</span>` : '',
+    r.how === 'name' ? `<span class="rf-tag" title="Only the class name fits, the package differs: ${esc(r.java)}">by name</span>` : '',
+    r.how === 'processor' ? `<span class="rf-tag" title="${esc(r.java)}">from Processor</span>` : '',
+    r.found === 'yes' && r.others.length ? `<span class="pill dup" title="Also: ${esc(r.others.join(', '))}">1 of ${r.others.length + 1}</span>` : '',
+  ].filter(Boolean).map(x => ' ' + x).join('');
   $('bm-table').querySelector('tbody').innerHTML = bmRows.map(r => `
     <tr>
       <td><code>${esc(r.id)}</code>${r.dup ? ' <span class="pill dup" title="Another bean has the same id">duplicate</span>' : ''}</td>
       <td><code>${esc(r.cls)}</code></td>
-      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>` +
-          (r.via ? ` <span class="rf-tag" title="${r.via === 'class' ? 'Not at src/main/java in the module of the XML; found in the Processor list (same package and class)' : 'Found in the Processor list by class name only: the package differs'}">from Processor${r.via === 'name' ? ', by name' : ''}</span>` : '')
-        : r.found === 'no' ? `<span class="rf-note bad" title="${esc(r.java)}">not in the repository</span>`
-        : r.found === 'outside' ? `<span class="rf-note" title="${esc(r.java)}">outside the scanned folder</span>`
+      <td>${r.found === 'yes' ? `<a href="${esc(r.javaUrl)}" target="_blank" rel="noopener" title="${esc(r.java)}">${esc(r.java.split('/').pop())}</a>${tag(r)}`
+        : r.found === 'several' ? `<span class="rf-note bad" title="${esc(r.others.join(', '))}">${r.others.length} classes of this name, in other packages</span>`
+        : r.found === 'no' ? '<span class="rf-note bad">not in the repository</span>'
+        : r.found === 'unknown' ? '<span class="rf-note">not found (the file list is incomplete)</span>'
         : '<span class="rf-note">not a class name</span>'}</td>
       <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
     </tr>`).join('');
   $('bm-table').hidden = !bmRows.length;
   $('bm-copy').hidden = !bmRows.length;
   const missing = bmRows.filter(r => r.found === 'no').length;
-  const viaProc = bmRows.filter(r => r.via).length;
+  const elsewhere = bmRows.filter(r => r.how === 'repo').length;
   const dups = new Set(bmRows.filter(r => r.dup).map(r => r.id)).size;
   $('bm-state').textContent = `${bmRows.length} bean${bmRows.length === 1 ? '' : 's'} in ${filesRead} file${filesRead === 1 ? '' : 's'}`;
   $('bm-state').className = 'state' + (bmRows.length && !missing ? ' ok' : '');
   const text = [
     !bmRows.length ? 'No <bean id="…" class="…"> in these XML files.' : '',
-    viaProc ? `${viaProc} Java file${viaProc === 1 ? ' was' : 's were'} found through the Processor list (marked).` : '',
-    missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file at src/main/java/… in this repository, nor in the Processor list (a library class, or another module).` : '',
+    elsewhere ? `${elsewhere} Java file${elsewhere === 1 ? ' is' : 's are'} in another module than the XML file (marked).` : '',
+    missing ? `${missing} class${missing === 1 ? ' has' : 'es have'} no Java file anywhere in this repository (a library class, or another repository).` : '',
     dups ? `${dups} bean id${dups === 1 ? ' is' : 's are'} defined more than once (marked).` : '',
   ].filter(Boolean).join(' ');
   $('bm-note').textContent = text;
@@ -1195,7 +1220,7 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
 
 $('bm-copy').addEventListener('click', async () => {
   const text = [['Bean Id', 'Class', 'Java file', 'Found', 'Defined in', 'Line'],
-    ...bmRows.map(r => [r.id, r.cls, r.java || '', r.via ? `via Processor (${r.via})` : r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+    ...bmRows.map(r => [r.id, r.cls, r.java, r.how || r.found, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${bmRows.length} beans copied (tab-separated, pastes into Excel).`);
@@ -1957,8 +1982,27 @@ async function loadProc(p, loc) {
   const get = (path, at) => fetchFile({ key: 'processor', label: 'Processor', url: path }, { ...conn, project: at.project, repo: at.repo, branch: at.ref }, conn);
   let res = await get(p.path, loc);
   if (!view || view.procs !== procs) return;  // pulled again meanwhile
+  let several = false;
   if (res.status === 404 && !p.def.component) {
-    // Not at src/main/java in the XML's module: the same class in the Components index (another module).
+    // Not in the XML's module: the class anywhere in that repository.
+    const host = view.routeFiles[p.def.file];
+    const found = (await classFinder(loc, conn)).find(host.loc.path, p.cls);
+    if (!view || view.procs !== procs) return;
+    if (found && found.path) {
+      const again = await get(found.path, loc);
+      if (!view || view.procs !== procs) return;
+      if (!again.error) {
+        res = again;
+        p.path = found.path;
+        p.via = found.how === 'name' ? 'name' : 'repo';
+      }
+    } else if (found) {
+      several = true;
+      res = { ...res, error: `${p.cls} is not in this repository, but ${found.several.length} classes are named ${p.simple}: ${found.several.join(', ')}.` };
+    }
+  }
+  if (res.status === 404 && !p.def.component && !several) {
+    // Else the Components index, which can be of another repository.
     const hit = searchComponents(p.def.file, rows => Java.findClass(rows, p.cls));
     if (hit && hit.several) {
       res = { ...res, error: `${res.error} The Components index has ${hit.several.length} classes named ${p.simple}: ${hit.several.map(r => r.file).join(', ')}.` };
@@ -1970,7 +2014,6 @@ async function loadProc(p, loc) {
         res = again;
         p.path = hit.row.file;
         p.via = hit.exact ? 'class' : 'name';
-        p.foundCls = hit.row.cls;
       }
     }
   }
@@ -2100,7 +2143,7 @@ function referenceCheck(refs, at, how) {
         : p.state === 'pane' ? ` <span class="rf-tag">${esc(p.pane)}</span>`
         : p.state === 'error' ? ` <span class="rf-note bad">Java file not found: ${esc(p.path)}</span>`
         : ' <span class="rf-note bad">can\'t tell where its Java file is</span>';
-      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@Component'}</span>` : h.id !== h.cls ? ` (&lt;bean&gt; ${at(h.file, h.line)})` : ''}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file; found in Repository › Components › Processor">from Processor${p.via === 'name' ? ', by name' : ''}</span>` : ''}${file}`
+      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@Component'}</span>` : h.id !== h.cls ? ` (&lt;bean&gt; ${at(h.file, h.line)})` : ''}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
         : r.several ? `<span class="rf-note bad">${r.several.length} classes fit the name: ${esc(r.several.join(', '))}</span>`
         : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files, nor a @Component or class of that name</span>';
     } else {
@@ -2451,7 +2494,9 @@ function procMessage(p, found) {
     : p.def.component ? `From @Component("${p.def.id}") (Repository › Components › Processor), used in ${where}`
     : p.def.id !== p.cls ? `From <bean id="${p.def.id}"> in ${where}` : `Named in ${where}`;
   const methods = [...p.methods].map(m => `${m}()`).join(', ');
-  const moved = p.via ? ` Not in the module of that XML file; found in Repository › Components › Processor${p.via === 'name' ? ` by class name only, as ${p.foundCls}` : ''}.` : '';
+  const moved = p.via === 'repo' ? ' It is in another module than that XML file.'
+    : p.via === 'name' ? ' Found by class name only: the package differs, so check it is the right class.'
+    : p.via ? ' Not in that repository; found in Repository › Components › Processor.' : '';
   return `${from}: class ${p.cls}.${moved} ${found ? `Showing the class line and ${methods}.` : `No ${methods} in it: showing the whole file.`}`;
 }
 

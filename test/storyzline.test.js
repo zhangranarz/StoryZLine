@@ -175,7 +175,9 @@ async function checkServer(app, { baseUrl, leaks }) {
   const page = await fetch(app + '/');
   assert.strictEqual(page.status, 200);
   assert.match(await page.text(), /shared\/java\.js/);
-  assert.strictEqual((await fetch(app + '/shared/location.js')).status, 200);
+  const script = await fetch(app + '/shared/location.js');
+  assert.strictEqual(script.status, 200);
+  assert.strictEqual(await script.text(), require('fs').readFileSync(path.join(__dirname, '..', 'public', 'shared', 'location.js'), 'utf8'));
   assert.strictEqual((await fetch(app + '/..%2fserver.js')).status, 403);
 
   const loc = resolveLocation('src/PortfolioEndpoint.java', { baseUrl, project: 'ECOM', repo: 'api', branch: 'main' });
@@ -1420,4 +1422,28 @@ test('routes: <from url>, several <from>, and which XML files are read first or 
   const files = ['a/src/main/resources/a.xml', 'a/src/main/resources/routes/z.xml', 'b/Routes/v1/y.XML', 'b/src/main/resources/b.txt', 'c/x.xml'];
   assert.deepStrictEqual(filesInFolders(files, ['routes', 'resources'], '.xml'), ['a/src/main/resources/routes/z.xml', 'b/Routes/v1/y.XML', 'a/src/main/resources/a.xml']);
   assert.deepStrictEqual(['src/test/resources/r.xml', 'm/src/test/r.xml', 'src/main/resources/test/r.xml', 'my-src/test/r.xml'].map(isTestFile), [true, true, false, false]);
+});
+
+test('a bean class is found anywhere in the repository, whatever module the XML file is in', () => {
+  const { javaFinder } = require('../public/shared/location');
+  const xml = 'app/config/src/main/resources/AA.xml';
+  const find = javaFinder([
+    'app/config/src/main/java/com/a/Same.java', 'app/core/src/main/java/com/a/Same.java',
+    'app/core/src/main/java/com/a/Other.java',
+    'zeta/src/main/java/com/a/Two.java', 'app/core/src/main/java/com/a/Two.java', 'app/config/src/test/java/com/a/Two.java',
+    'core/src/main/java/com/b/Moved.java', 'x/src/com/c/Odd.java',
+    'm1/src/main/java/p/v1/Check.java', 'm2/src/main/java/p/v2/Check.java',
+    'm1/src/test/java/com/a/OnlyTest.java', 'm1/src/main/java/xcom/a/Prefix.java', 'm1/src/main/java/xcom/a/Prefix.txt',
+  ]);
+  assert.deepStrictEqual(find(xml, 'com.a.Same'), { path: 'app/config/src/main/java/com/a/Same.java', how: 'module', others: ['app/core/src/main/java/com/a/Same.java'] });
+  assert.deepStrictEqual(find(xml, 'com.a.Other$Inner'), { path: 'app/core/src/main/java/com/a/Other.java', how: 'repo', others: [] });
+  // Two modules have it: the one nearest to the XML file, tests left out.
+  assert.deepStrictEqual(find(xml, 'com.a.Two'), { path: 'app/core/src/main/java/com/a/Two.java', how: 'repo', others: ['zeta/src/main/java/com/a/Two.java'] });
+  assert.deepStrictEqual(find(xml, 'com.c.Odd').path, 'x/src/com/c/Odd.java');  // no src/main/java needed
+  assert.deepStrictEqual(find(xml, 'old.Moved'), { path: 'core/src/main/java/com/b/Moved.java', how: 'name', others: [] });
+  assert.deepStrictEqual(find(xml, 'p.Check'), { several: ['m1/src/main/java/p/v1/Check.java', 'm2/src/main/java/p/v2/Check.java'] });
+  assert.strictEqual(find(xml, 'com.a.OnlyTest').path, 'm1/src/test/java/com/a/OnlyTest.java');
+  assert.strictEqual(find(xml, 'com.a.Prefix').how, 'name');  // xcom/a is not com/a
+  assert.strictEqual(find(xml, 'org.lib.Nothing'), null);
+  assert.strictEqual(find(xml, '${my.class}'), null);
 });
