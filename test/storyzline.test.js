@@ -1312,3 +1312,90 @@ test('Components index: a class by its full name, by class name, and by bean nam
   assert.strictEqual(findClassForBean(rows, 'paymentProcessor'), null);     // part of a name is not enough
   assert.strictEqual(findClassForBean(undefined, 'x'), null);
 });
+
+// ---- Endpoint mappings across files: constants and parent types (public/shared/mappings.js) ----
+
+const { createMapper } = require('../public/shared/mappings');
+async function mapFiles(project, list) {
+  const read = [];
+  const mapper = createMapper({ files: Object.keys(project), read: async p => { read.push(p); return project[p]; } });
+  const results = [];
+  for (const f of list || Object.keys(project)) results.push(await mapper.rowsOf(f));
+  const raw = mapper.merge(results);
+  return { read, raw, rows: raw.map(r => `${r.methods} ${r.path} ${r.cls}.${r.method} ${r.file}:${r.line}${r.via ? ` (${r.via})` : ''}`) };
+}
+
+test('mapping paths: text joined with constants is kept whole, other attributes are not paths', () => {
+  const paths = ann => analyse(`@RequestMapping("/a")\nclass C {\n  ${ann}\n  void m() {}\n}`, '').endpoints.flatMap(e => e.paths);
+  assert.deepStrictEqual(paths('@GetMapping("/b" + X + "/c")'), ['/a/b${X}/c']);
+  assert.deepStrictEqual(paths('@GetMapping("/b" + "/c")'), ['/a/b/c']);
+  assert.deepStrictEqual(paths('@GetMapping(produces = "text/plain", value = {"/b", P.Q + "/c"})'), ['/a/b', '/a/${P.Q}/c']);
+  assert.deepStrictEqual(paths('@GetMapping(produces = "text/plain")'), ['/a']);
+  assert.deepStrictEqual(paths('@GetMapping(("/b") + ("/c"))'), ['/a/b/c']);
+  // A method belongs to the class around it, also after a nested class with its own mapping.
+  const nested = analyse('@RequestMapping("/o")\nclass O {\n  @RequestMapping("/i")\n  static class I { @GetMapping("/x") void x() {} }\n  @GetMapping("/y") void y() {}\n}', '').endpoints;
+  assert.deepStrictEqual(nested.map(e => `${e.className} ${e.paths}`), ['I /i/x', 'O /o/y']);
+});
+
+test('demo: constants and mappings on an interface', async () => {
+  const root = path.join(SAMPLES, 'banking-api');
+  const project = {};
+  const walk = d => { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) { const p = d ? `${d}/${e.name}` : e.name; if (e.isDirectory()) walk(p); else project[p] = fs.readFileSync(path.join(root, p), 'utf8'); } };
+  walk('');
+  const j = 'src/main/java/com/';
+  const { rows, read, raw } = await mapFiles(project, [j + 'endpoint/CardEndpoint.java', j + 'rest/StatementResource.java']);
+  assert.deepStrictEqual(rows, [
+    `GET /cards/{cardId} CardEndpoint.getCard ${j}endpoint/CardEndpoint.java:14 (constant)`,
+    `POST /cards/{cardId}/block CardEndpoint.blockCard ${j}endpoint/CardEndpoint.java:19 (constant)`,
+    `PUT /cards/{cardId}/limits/daily CardEndpoint.setDailyLimit ${j}endpoint/CardEndpoint.java:24 (constant)`,
+    `GET /statements/{accountId} StatementResource.listStatements ${j}rest/StatementResource.java:11 (inherited)`,
+    `POST /statements/{accountId}/email StatementResource.emailStatement ${j}rest/StatementResource.java:16 (inherited)`,
+  ]);
+  assert.strictEqual(read.length, 4);  // only the files that are referred to
+
+  // The eComm tab finds them in the pulled file with the index's rows, and not without.
+  const names = (file, api, rows2) => traceFlows({ endpoint: project[j + file], apiPath: api, endpointRows: rows2.filter(r => r.file === j + file) }).rows.map(r => `${r.match} ${r.methods} ${r.endpoint.name}`);
+  assert.deepStrictEqual(names('endpoint/CardEndpoint.java', '/spl/cards/77/block', raw), ['suffix POST blockCard']);
+  assert.deepStrictEqual(names('rest/StatementResource.java', '/statements/1/email', raw), ['exact POST emailStatement']);
+  assert.deepStrictEqual(names('rest/StatementResource.java', '/statements/1/email', []), []);
+});
+
+test('constants: imports, static imports, same package, parents, other modules, cycles and unknown ones', async () => {
+  const { rows } = await mapFiles({
+    'm1/src/main/java/a/E.java': 'package a;\nimport b.Paths;\nimport static b.Paths.STAT;\nimport static b.More.*;\nimport lib.Gone;\nclass E extends Base {\n' +
+      ['Paths.ONE', 'STAT', 'STAR', 'Near.HERE', 'FROM_PARENT', 'c.Full.NAME', 'Paths.LOOP', 'Gone.X', '"${app.base}" + Paths.ONE'].map((x, i) => `  @GetMapping(${x}) void m${i}() {}`).join('\n') + '\n}',
+    'm1/src/main/java/b/Paths.java': 'package b;\npublic interface Paths {\n  // String ONE = "/old";\n  String ONE = "/one", STAT = "/stat;1";\n  String LOOP = LOOP2; String LOOP2 = LOOP;\n}',
+    'm2/src/main/java/b/Paths.java': 'package b;\npublic interface Paths { String ONE = "/wrong-module"; }',
+    'm1/src/main/java/b/More.java': 'package b;\nclass More { static final String STAR = "/star"; String notConstant = "/no"; }',
+    'm1/src/main/java/a/Near.java': 'package a;\nclass Near { public static final String HERE = Paths2.DEEP + "/here"; }',
+    'm1/src/main/java/a/Paths2.java': 'package a;\nclass Paths2 { static final String DEEP = "/deep"; }',
+    'm1/src/main/java/a/Base.java': 'package a;\nabstract class Base { protected static final String FROM_PARENT = "/parent"; }',
+    'm2/src/main/java/c/Full.java': 'package c;\nclass Full { static final String NAME = "/full"; }',
+  }, ['m1/src/main/java/a/E.java']);
+  assert.deepStrictEqual(rows.map(r => r.split(' ')[1]), ['/one', '/stat;1', '/star', '/deep/here', '/parent', '/full', '/${LOOP}', '/${Gone.X}', '/${app.base}/one']);
+});
+
+test('parent types: the class has the row, the interface none; overloads, parent classes, overrides, Feign', async () => {
+  const { rows } = await mapFiles({
+    'r/PayApi.java': 'package r;\n@Path("/pay")\npublic interface PayApi<T> {\n  @POST @Path("/x") R go(@Valid T a);\n  @GET @Path("/x") R go(String a, int b);\n  @GET @Path("/y") R go(int a, int b);\n  @DELETE R unused();\n}',
+    'r/Pay.java': 'package r;\npublic class Pay implements PayApi<Req> {\n  public R go(final Req a) { return null; }\n  public R go(String a, int b) { return null; }\n  public R go(int a, int b) { return null; }\n  public R unused() { return null; }\n  public R other() { return null; }\n}',
+    'r/Alone.java': 'package r;\npublic interface Alone { @GetMapping("/alone") R alone(); }',
+    'r/Base.java': 'package r;\npublic abstract class Base {\n  @GetMapping("/ping") public String ping() { return ""; }\n  @GetMapping("/old") public String info() { return ""; }\n}',
+    'r/A.java': 'package r;\n@RequestMapping("/a")\npublic class A extends Base {\n  @GetMapping("/new") public String info() { return ""; }\n}',
+    'r/B.java': 'package r;\n@RequestMapping("/b")\npublic class B extends Base { }',
+    'r/Client.java': 'package r;\n@FeignClient("x")\npublic interface Client { @GetMapping("/remote") R remote(); }',
+    'r/Fallback.java': 'package r;\npublic class Fallback implements Client { public R remote() { return null; } }',
+  });
+  assert.deepStrictEqual(rows, [
+    'POST /pay/x Pay.go r/Pay.java:3 (inherited)',
+    'GET /pay/x Pay.go r/Pay.java:4 (inherited)',
+    'GET /pay/y Pay.go r/Pay.java:5 (inherited)',
+    'DELETE /pay Pay.unused r/Pay.java:6 (inherited)',
+    'GET /alone Alone.alone r/Alone.java:2',
+    'GET /a/new A.info r/A.java:4',
+    'GET /a/ping A.ping r/Base.java:3 (inherited)',
+    'GET /b/ping B.ping r/Base.java:3 (inherited)',
+    'GET /b/old B.info r/Base.java:4 (inherited)',
+    'GET /remote Client.remote r/Client.java:3',
+  ]);
+});

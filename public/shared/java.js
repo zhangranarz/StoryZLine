@@ -50,25 +50,43 @@ function skipParens(s, i) {
   return s.length;
 }
 
-function literals(s) {
-  return [...s.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(m => m[1]);
+// Splits at a separator that is outside strings, (), {}, [] (and <> for parameter lists).
+function splitTop(s, sep, angles = false) {
+  const out = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"' || c === "'") { for (i++; i < s.length && s[i] !== c; i++) if (s[i] === '\\') i++; }
+    else if ('({['.includes(c) || (angles && c === '<')) depth++;
+    else if (')}]'.includes(c) || (angles && c === '>')) depth--;
+    else if (c === sep && depth === 0) { out.push(s.slice(from, i)); from = i + 1; }
+  }
+  out.push(s.slice(from));
+  return out.map(x => x.trim());
 }
 
-function mappingPaths(args) {
+// The text of a constant expression: "…" literals and constants joined with +. constant(name) gives
+// a constant's value; a name it does not know stays as ${name}.
+function textOf(expr, constant) {
+  return splitTop(expr, '+').map(term => {
+    const lit = term.match(/^"((?:[^"\\]|\\.)*)"$/);
+    if (lit) return lit[1];
+    if (/^\([\s\S]*\)$/.test(term)) return textOf(term.slice(1, -1), constant);
+    if (!/^[A-Za-z_$][\w$]*(\s*\.\s*[A-Za-z_$][\w$]*)*$/.test(term)) return '';
+    const name = term.replace(/\s+/g, '');
+    const v = constant(name);
+    return v == null ? '$' + '{' + name + '}' : v;
+  }).join('');
+}
+
+function mappingPaths(args, constant = () => null) {
   if (args == null || !args.trim()) return [''];
-  const named = args.match(/\b(?:value|path)\s*=\s*(\{[^}]*\}|"(?:[^"\\]|\\.)*"|[\w.]+)/);
-  let expr = named ? named[1] : null;
-  if (!expr) {
-    const t = args.trim();
-    if (t.startsWith('"')) expr = t.match(/^"(?:[^"\\]|\\.)*"/)[0];
-    else if (t.startsWith('{')) expr = t.slice(0, t.indexOf('}') + 1);
-    else if (/^[\w.]+\s*(,|$)/.test(t)) expr = t.match(/^[\w.]+/)[0];
-    else return [''];
-  }
-  const lits = literals(expr);
-  if (lits.length) return lits;
-  // A constant such as ApiPaths.PORTFOLIO cannot be resolved from this file alone.
-  return /^[\w.]+$/.test(expr.trim()) ? [`\${${expr.trim()}}`] : [''];
+  const parts = splitTop(args, ',').filter(Boolean);
+  const named = key => parts.map(p => p.match(new RegExp('^' + key + '\\s*=\\s*([\\s\\S]+)$'))).filter(Boolean).map(m => m[1])[0];
+  const expr = named('value') || named('path') || parts.find(p => !/^\w+\s*=/.test(p));
+  if (!expr) return [''];
+  const list = /^\{[\s\S]*\}$/.test(expr) ? splitTop(expr.slice(1, -1), ',').filter(Boolean) : [expr];
+  return list.length ? list.map(e => textOf(e, constant)) : [''];
 }
 
 function joinPath(a, b) {
@@ -148,47 +166,139 @@ function withLeadingComments(srcLines, line) {
   return line;
 }
 
-function findEndpoints(src) {
+// The same text with the contents of string and char literals blanked, for finding declarations.
+function maskStrings(code) {
+  return code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, m => m[0] + ' '.repeat(m.length - 2) + m[0]);
+}
+
+// Every class, interface, enum and record: { name, qualified (Outer.Inner), kind, abstract, declAt,
+// open, end (offsets of its name's keyword and of its braces), supers: [type names] }.
+function declaredTypes(code) {
+  const text = maskStrings(code);
+  const types = [];
+  for (const m of text.matchAll(/(?<![\w.$@])(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/g)) {
+    const after = m.index + m[0].length;
+    let k = after;
+    if (m[1] === 'record') {
+      while (k < text.length && text[k] !== '(' && text[k] !== '{' && text[k] !== ';') k++;
+      if (text[k] !== '(') continue;
+      k = skipParens(text, k);
+    }
+    const open = text.indexOf('{', k);
+    const head = open < 0 ? ';' : text.slice(k, open);
+    if (/[;}=)]/.test(head.replace(/@\w+(\s*\([^)]*\))?/g, ''))) continue;
+    const modifiers = text.slice(Math.max(text.lastIndexOf(';', m.index), text.lastIndexOf('{', m.index), text.lastIndexOf('}', m.index)) + 1, m.index);
+    const flat = (text.slice(after, k) + head).replace(/\s+/g, ' ');
+    const plain = [];  // the header without <type arguments>
+    let depth = 0;
+    for (const c of m[1] === 'record' ? head : flat) { if (c === '<') depth++; else if (c === '>') depth--; else if (!depth) plain.push(c); }
+    const supers = plain.join('').replace(/\bpermits\b[\s\S]*/, '').split(/\b(?:extends|implements)\b/).slice(1)
+      .flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean);
+    types.push({ name: m[2], kind: m[1], abstract: /\babstract\b/.test(modifiers), declAt: m.index, open, end: blockEnd(code, open), supers });
+  }
+  for (const t of types) {
+    const outer = types.filter(o => o.open < t.declAt && t.end < o.end).sort((a, b) => a.open - b.open);
+    t.qualified = [...outer, t].map(o => o.name).join('.');
+  }
+  return types;
+}
+const typeAt = (types, offset) => types.filter(t => t.open < offset && offset <= t.end).sort((a, b) => b.open - a.open)[0] || null;
+
+// The types of a file with their mapping annotations: each declaredTypes entry plus bases (the paths
+// of a class-level mapping, null without one), feign (a @FeignClient: a caller, not an endpoint) and
+// mapped: [{ methods, paths (without the class's), methodName, line, declLine, startLine, endLine, at }].
+// constant(name, type) gives the value of a constant used in type; unknown ones stay as ${name}.
+function mappedTypes(src, constant = () => null) {
   const code = stripComments(src);
   const lineOf = lineIndex(code);
   const srcLines = src.split(/\r?\n/);
-  const endpoints = [];
-  let classBases = [''];
-  let className = null;
+  const types = declaredTypes(code).map(t => ({ ...t, bases: null, feign: false, mapped: [] }));
+  const none = { name: null, qualified: '', kind: '', abstract: false, supers: [], bases: null, feign: false, mapped: [] };
 
   for (const g of annotationGroups(code)) {
     const mapping = g.annotations.find(a => a.name in MAPPINGS);
-    const classDecl = g.decl.match(/\b(class|interface|enum|record)\s+(\w+)/);
-    if (classDecl) {
-      className = classDecl[2];
-      classBases = mapping ? mappingPaths(mapping.args) : [''];
-      continue;
+    if (/\b(class|interface|enum|record)\s+\w+/.test(g.decl)) {
+      const t = types.find(x => x.declAt >= g.declOffset && x.declAt < g.bodyOffset);
+      if (t) {
+        if (mapping) t.bases = mappingPaths(mapping.args, n => constant(n, t.qualified));
+        t.feign = g.annotations.some(a => a.name === 'FeignClient');
+        continue;
+      }
     }
     const verbs = g.annotations.filter(a => JAXRS_VERBS.has(a.name)).map(a => a.name);
     if (!mapping && !verbs.length) continue;
-
-    const methodName = (g.decl.match(/(\w+)\s*\(/) || [])[1] || null;
+    const owner = typeAt(types, g.declOffset) || none;
     if (mapping) {
       if (MAPPINGS[mapping.name]) verbs.push(MAPPINGS[mapping.name]);
       for (const v of (mapping.args || '').matchAll(/RequestMethod\.(\w+)/g)) verbs.push(v[1]);
     }
-    const local = mapping ? mappingPaths(mapping.args) : [''];
-    const paths = [];
-    for (const b of classBases) for (const p of local) paths.push(joinPath(b, p));
-
-    endpoints.push({
+    owner.mapped.push({
       methods: verbs.length ? [...new Set(verbs)] : ['ANY'],
-      paths,
-      className,
-      methodName,
+      paths: mapping ? mappingPaths(mapping.args, n => constant(n, owner.qualified)) : [''],
+      methodName: (g.decl.match(/(\w+)\s*\(/) || [])[1] || null,
       line: lineOf((mapping || g.annotations[0]).offset),
       declLine: lineOf(g.declOffset),
       // The method's whole section: comments and annotations above it, down to its closing "}".
       startLine: withLeadingComments(srcLines, lineOf(g.start)),
       endLine: lineOf(blockEnd(code, g.bodyOffset)),
+      at: g.declOffset,
     });
   }
-  return endpoints;
+  return none.mapped.length ? [none, ...types] : types;
+}
+
+const joinPaths = (bases, paths) => (bases || ['']).flatMap(b => paths.map(p => joinPath(b, p)));
+
+function findEndpoints(src) {
+  return mappedTypes(src)
+    .flatMap(t => t.mapped.map(m => ({ ...m, className: t.name, paths: joinPaths(t.bases, m.paths) })))
+    .sort((a, b) => a.at - b.at)
+    .map(({ methods, paths, className, methodName, line, declLine, startLine, endLine }) =>
+      ({ methods, paths, className, methodName, line, declLine, startLine, endLine }));
+}
+
+// The String constants of a file: [{ type (qualified), name, expr }] (static final, or any in an interface).
+function constantFields(src) {
+  const code = stripComments(src);
+  const text = maskStrings(code);
+  const types = declaredTypes(code);
+  const out = [];
+  for (const m of text.matchAll(/\bString\s+(?=[A-Za-z_$][\w$]*\s*=)/g)) {
+    const owner = typeAt(types, m.index);
+    if (!owner) continue;
+    const before = text.slice(Math.max(text.lastIndexOf(';', m.index), text.lastIndexOf('{', m.index), text.lastIndexOf('}', m.index)) + 1, m.index);
+    if (owner.kind !== 'interface' && !(/\bstatic\b/.test(before) && /\bfinal\b/.test(before))) continue;
+    const from = m.index + m[0].length;
+    const end = text.indexOf(';', from);
+    for (const d of splitTop(code.slice(from, end < 0 ? undefined : end), ',')) {
+      const f = d.match(/^([A-Za-z_$][\w$]*)\s*=\s*([\s\S]+)$/);
+      if (f) out.push({ type: owner.qualified, name: f[1], expr: f[2].trim() });
+    }
+  }
+  return out;
+}
+
+// The mappings of an Endpoint file, with what the Endpoint index knows better: rows found through
+// constants or parent types ({ methods, path, method, line, via }) replace the method's own mapping.
+function endpointsWith(src, rows) {
+  const eps = findEndpoints(src);
+  const known = (rows || []).filter(r => r.via);
+  if (!known.length) return eps;
+  const methods = findMethods(src);
+  const className = typeName(src);
+  const added = new Map();
+  for (const r of known) {
+    const named = methods.filter(m => m.name === r.method);
+    const m = named.find(x => x.startLine <= r.line && r.line <= x.endLine) || (named.length === 1 ? named[0] : null);
+    if (!m) continue;  // the file has changed since the scan
+    const own = eps.find(e => e.methodName === m.name && e.declLine >= m.startLine && e.declLine <= m.endLine);
+    const e = added.get(m) || { ...(own || { className, methodName: m.name, line: m.declLine, declLine: m.declLine, startLine: m.startLine, endLine: m.endLine }), methods: [], paths: [], own };
+    for (const v of String(r.methods || '').split(/,\s*/).filter(Boolean)) if (!e.methods.includes(v)) e.methods.push(v);
+    if (!e.paths.includes(r.path)) e.paths.push(r.path);
+    added.set(m, e);
+  }
+  const better = [...added.values()];
+  return [...eps.filter(e => !better.some(b => b.own === e)), ...better.map(({ own, ...e }) => e)].sort((a, b) => a.declLine - b.declLine);
 }
 
 // ---- Every method of a file, annotated or not ----
@@ -323,7 +433,7 @@ function commandHandlerOf(src, method) {
 // commandFrom ('controller' or 'endpoint': the file those lines are in), validatorCallLines and
 // builderCallLines ({ endpoint[], controller[] }) }.
 function traceFlows({ endpoint: endpointSrc = null, api: apiSrc = null, controller: controllerSrc = null,
-  command: commandSrc = null, validator: validatorSrc = null, builder: builderSrc = null, apiPath = '' } = {}) {
+  command: commandSrc = null, validator: validatorSrc = null, builder: builderSrc = null, apiPath = '', endpointRows = [] } = {}) {
   const classes = {
     endpoint: endpointSrc && typeName(endpointSrc),
     api: apiSrc && typeName(apiSrc),
@@ -358,7 +468,7 @@ function traceFlows({ endpoint: endpointSrc = null, api: apiSrc = null, controll
   const statics = k => [classes[k]].filter(Boolean);
   const has = list => name => list.some(x => x.name === name);
 
-  const epEps = findEndpoints(endpointSrc);
+  const epEps = endpointsWith(endpointSrc, endpointRows);
   const epMethods = findMethods(endpointSrc);
   const methodOf = e => epMethods.find(x => x.name === e.methodName && x.endLine >= e.declLine && x.startLine <= e.declLine);
 
@@ -670,7 +780,7 @@ function classInfo(src) {
   return { pkg, cls, kind: decl[1], line, component, processor };
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, findClass, findClassForBean, normaliseApi, stripComments, classInfo };
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, mappedTypes, joinPaths, constantFields, typeAt, splitTop, textOf, findClass, findClassForBean, normaliseApi, stripComments, classInfo };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();

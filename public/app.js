@@ -6,6 +6,7 @@ const Java = window.StoryZJava;
 const XL = window.StoryZExcel;
 const Diagram = window.StoryZDiagram;
 const Camel = window.StoryZCamel;
+const Mappings = window.StoryZMappings;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // Remember the last inputs per browser, purely as a convenience.
@@ -655,7 +656,9 @@ const EP_MAX_FILES = 300;
 const EP_PARALLEL = 6;
 let epRows = [];
 let epRun = 0;  // a newer run makes an older one stop drawing
-$('ep-folder').value = store.get('epFolder') || 'endpoint';
+// The usual folder names of REST classes; the old default "endpoint" alone moves to this list.
+const EP_FOLDERS = 'endpoint, endpoints, controller, controllers, resource, resources, rest';
+$('ep-folder').value = !store.get('epFolder') || store.get('epFolder') === 'endpoint' ? EP_FOLDERS : store.get('epFolder');
 $('ep-folder').addEventListener('input', () => store.set('epFolder', $('ep-folder').value.trim()));
 $('ep-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapEndpoints(); } });
 $('ep-go').addEventListener('click', () => mapEndpoints());
@@ -678,8 +681,9 @@ async function mapEndpoints() {
   if (!repoScan) return;
   const scan = repoScan;
   const run = ++epRun;
-  const folder = $('ep-folder').value.trim() || 'endpoint';
-  const all = endpointFiles(scan.files, folder);
+  const folder = $('ep-folder').value.trim() || EP_FOLDERS;
+  // In the order of the folder names, so "endpoint" files come first if there are too many.
+  const all = [...new Set(folderNames(folder).flatMap(n => endpointFiles(scan.files, n)))];
   const list = all.slice(0, EP_MAX_FILES);
   $('ep-copy').hidden = true;
   $('ep-table').hidden = true;
@@ -696,30 +700,41 @@ async function mapEndpoints() {
   const conn = connection();
   const failed = [];
   let done = 0, noMapping = 0;
-  const queue = list.slice();
+  // The mapper also reads files these refer to: path constants, interfaces and parent classes.
+  const mapper = Mappings.createMapper({
+    files: scan.files,
+    read: async file => {
+      if (run !== epRun) return null;
+      const res = await fetchFile({ key: 'ep', label: 'Endpoint', url: file }, scan.cfg, conn);
+      if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
+      return res.error ? null : res.content;
+    },
+  });
+  const results = new Array(list.length);
+  const queue = list.map((file, i) => ({ file, i }));
   const worker = async () => {
     while (queue.length) {
-      const file = queue.shift();
-      const res = await fetchFile({ key: 'ep', label: 'Endpoint', url: file }, scan.cfg, conn);
+      const { file, i } = queue.shift();
+      const found = await mapper.rowsOf(file);
       if (run !== epRun) return;
       done++;
       $('ep-state').textContent = `reading ${done} of ${list.length} files…`;
-      if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
-      const found = Java.analyse(res.content, '').endpoints;
-      if (!found.length) noMapping++;
-      for (const e of found) {
-        for (const path of e.paths.length ? e.paths : ['']) {
-          epRows.push({ methods: e.methods.join(', '), path, cls: e.className, method: e.methodName, line: e.declLine, file, browse: res.loc.browseUrl });
-        }
-      }
+      results[i] = found;
+      if (found && !found.rows.length) noMapping++;
     }
   };
   await Promise.all(Array.from({ length: Math.min(EP_PARALLEL, list.length) }, worker));
   if (run !== epRun) return;
+  epRows = mapper.merge(results).map(r => {
+    let browse = '';
+    try { browse = Loc.resolveLocation(r.file, scan.cfg).browseUrl; } catch { /* no link */ }
+    return { ...r, browse };
+  });
   const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
   epRows.sort((a, b) => byText(a.path, b.path) || byText(a.methods, b.methods) || byText(a.file, b.file));
   drawEndpointTable(scan);
-  const files = list.length - failed.length;
+  const files = results.filter(Boolean).length;
+  const unknown = epRows.filter(r => /\$\{[A-Za-z_$][\w$.]*\}/.test(r.path)).length;
   $('ep-state').textContent = `${epRows.length} mapping${epRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
   $('ep-state').className = 'state' + (epRows.length ? ' ok' : '');
   const saved = saveEpIndex(scan, folder, epRows);
@@ -727,6 +742,7 @@ async function mapEndpoints() {
     saved ? 'Saved as the Endpoint index: Find Endpoint in the eComm tab searches it.' : '',
     all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
     noMapping ? `${noMapping} file${noMapping === 1 ? ' has' : 's have'} no Spring or JAX-RS mapping.` : '',
+    unknown ? `${unknown} path${unknown === 1 ? ' has' : 's have'} a \${…} part: a constant that is not in the scanned files, or a setting filled in when the application runs.` : '',
     failed.length ? `Not read: ${failed.join('; ')}` : '',
   ].filter(Boolean).join(' '), failed.length > 0);
 }
@@ -736,7 +752,7 @@ function drawEndpointTable(scan) {
   $('ep-table').querySelector('tbody').innerHTML = epRows.map((r, i) => `
     <tr>
       <td>${esc(r.methods) || '<span class="none">—</span>'}</td>
-      <td><code>${esc(r.path) || '—'}</code></td>
+      <td><code>${esc(r.path) || '—'}</code>${r.via ? ` <span class="rf-tag" title="${r.via.includes('constant') ? 'The path uses constants, looked up in the repository. ' : ''}${r.via.includes('inherited') ? 'The mapping is on an interface or parent class.' : ''}">${esc(r.via)}</span>` : ''}</td>
       <td>${esc(r.cls)}.<b>${esc(r.method)}</b>()</td>
       <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
       <td><button type="button" class="ep-trace" data-row="${i}" title="Fill in the eComm tab with this Endpoint and path">Trace</button></td>
@@ -754,7 +770,7 @@ const epIndexKey = (baseUrl, project, repo) => `${EP_INDEX}${baseUrl.trim().repl
 function saveEpIndex(scan, folder, rows) {
   const data = {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
-    rows: rows.map(({ methods, path, cls, method, line, file }) => ({ methods, path, cls, method, line, file })),
+    rows: rows.map(({ methods, path, cls, method, line, file, via }) => ({ methods, path, cls, method, line, file, via })),
   };
   store.set(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
   return store.get(epIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';  // false when storage is unavailable
@@ -844,6 +860,13 @@ function savedIndexes(prefix) {
   return out.filter(x => x && Array.isArray(x.rows));
 }
 
+// What the index knows about a pulled Endpoint file (paths from constants and parent types), for traceFlows.
+function endpointRowsOf(result) {
+  if (!result || !result.loc) return [];
+  const { project, repo, path } = result.loc;
+  return epIndexes($('conn-url').value).filter(x => x.project === project && x.repo === repo).flatMap(x => x.rows.filter(r => r.file === path));
+}
+
 // The eComm tab's Endpoint box filled in with a file of a repository.
 function fillEndpointBox(project, repo, file) {
   const box = parts.find(p => p.key === 'endpoint');
@@ -873,7 +896,7 @@ $('ep-table').addEventListener('click', e => {
 });
 
 $('ep-copy').addEventListener('click', async () => {
-  const text = [['HTTP', 'Path', 'Class', 'Method', 'File', 'Line'], ...epRows.map(r => [r.methods, r.path, r.cls, r.method, r.file, r.line])]
+  const text = [['HTTP', 'Path', 'Class', 'Method', 'File', 'Line', 'Found by'], ...epRows.map(r => [r.methods, r.path, r.cls, r.method, r.file, r.line, r.via])]
     .map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
@@ -1263,6 +1286,8 @@ $('repo-filter').addEventListener('input', () => {
 // ---- Find Endpoint (eComm tab): the API looked up in the Endpoint indexes of this Bitbucket URL ----
 
 let findMatches = [];
+// How much of the API a path covers; the name of a {variable} makes no difference.
+const pathLength = p => p.replace(/{[^}]*}/g, '{}').length;
 
 const ago = t => {
   const min = Math.round((Date.now() - t) / 60000);
@@ -1395,7 +1420,7 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   const pulled = results.filter(r => (r.key === 'route' || r.key === 'routeRef') && r.content != null && r.loc);
   const endpoint = results.find(r => r.key === 'endpoint' && r.content != null);
   if (!pulled.some(r => r.key === 'route') || !endpoint) return null;
-  const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, apiPath }).rows.map(r => r.endpoint.name))];
+  const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, endpointRows: endpointRowsOf(endpoint), apiPath }).rows.map(r => r.endpoint.name))];
   if (!names.length) return null;
   const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, calls: Camel.routeCalls(rt), beans: Camel.routeBeans(rt), line: rt.line, file: f.loc.path, key: f.key })));
   const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
@@ -1486,13 +1511,17 @@ function findEndpoint(auto = false) {
   }
   const where = indexes.map(ix => `${ix.project}/${ix.repo}${ix.scanned ? '/' + ix.scanned : ''} (${ago(ix.at)})`).join(', ');
   findMatches = indexes.flatMap(ix => Java.searchIndex(ix.rows, api).map(m => ({ ...m, project: ix.project, repo: ix.repo })))
-    .sort((a, b) => (a.match === b.match ? b.path.length - a.path.length : a.match === 'exact' ? -1 : 1));
+    .sort((a, b) => (a.match === b.match ? pathLength(b.path) - pathLength(a.path) : a.match === 'exact' ? -1 : 1));
   if (!findMatches.length) {
     show(`No mapping in the Endpoint index matches <code>${esc(api)}</code>. Searched: ${esc(where)}. Rescan in the <a href="#" data-tab="repo">Repository</a> tab if the code has changed.`, true);
     return false;
   }
   // The best matches: the exact ones, else the longest end-of-path ones. One file among them: use it.
-  const best = findMatches.filter(m => m.match === findMatches[0].match && (m.match === 'exact' || m.path.length === findMatches[0].path.length));
+  const top = findMatches.filter(m => m.match === findMatches[0].match && (m.match === 'exact' || pathLength(m.path) === pathLength(findMatches[0].path)));
+  // Several: those in an endpoint folder before the same path elsewhere (e.g. a controller).
+  const inEndpoint = top.filter(m => filesUnder([m.file], 'endpoint, endpoints', '.java').length);
+  const best = inEndpoint.length ? inEndpoint : top;
+  const others = top.length - best.length;
   const files = [...new Set(best.map(m => `${m.project}/${m.repo}/${m.file}`))];
   if (files.length === 1) {
     const m = best[0];
@@ -1501,7 +1530,7 @@ function findEndpoint(auto = false) {
     const methods = [...new Set(best.map(x => `${x.cls}.${x.method}()`))].map(esc).join(', ');
     const routes = applyRoutes(best.map(x => x.method), m.project, m.repo, !auto);
     show(`Found <code>${esc(m.path)}</code>${verbs ? ` (${esc(verbs)})` : ''}: <b>${methods}</b> in <code>${esc(m.project)}/${esc(m.repo)}/${esc(m.file)}</code>` +
-      ` (${m.match === 'exact' ? 'exact match' : 'matches end of API'}). The Endpoint box is filled in${auto ? '' : '; Pull from Bitbucket when ready'}.${routes}`);
+      ` (${m.match === 'exact' ? 'exact match' : 'matches end of API'}). The Endpoint box is filled in${auto ? '' : '; Pull from Bitbucket when ready'}.${others ? ` ${others} more mapping${others === 1 ? '' : 's'} of this path outside an endpoint folder: ${esc([...new Set(top.filter(x => !best.includes(x)).map(x => `${x.cls}.${x.method}()`))].join(', '))}.` : ''}${routes}`);
     return true;
   }
   show(`<div>${findMatches.length} mappings match <code>${esc(api)}</code> in ${files.length} files. Pick the Endpoint:</div>` +
@@ -1635,7 +1664,7 @@ $('form').addEventListener('submit', async e => {
     const content = k => (byKey[k] && byKey[k].content != null ? byKey[k].content : null);
     const controller = byKey.controller;
     if (content('endpoint') != null && content('controller') != null && controller.loc) {
-      const first = Java.traceFlows({ endpoint: content('endpoint'), api: content('api'), controller: content('controller'), apiPath });
+      const first = Java.traceFlows({ endpoint: content('endpoint'), endpointRows: endpointRowsOf(byKey.endpoint), api: content('api'), controller: content('controller'), apiPath });
       const names = [...new Set(first.rows.map(r => r.commandHandler && r.commandHandler.command).filter(Boolean))];
       if (names.length) setStatus(`Pulling ${names.join(', ')} named by @CommandHandler…`);
       const path = Loc.commandPathFrom(controller.loc.path);
@@ -1685,7 +1714,7 @@ function render(results, apiPath, handlers = {}) {
   if (routeFiles.length) files.route = mainFiles.find(f => f.content != null) || routeFiles.find(f => f.content != null) || routeFiles[0];
   const src = k => (files[k] && files[k].content != null ? files[k].content : null);
   const flows = Java.traceFlows({
-    endpoint: src('endpoint'), api: src('api'), controller: src('controller'), command: src('command'), apiPath,
+    endpoint: src('endpoint'), endpointRows: endpointRowsOf(files.endpoint), api: src('api'), controller: src('controller'), command: src('command'), apiPath,
   });
   // A Controller method's @CommandHandler(command = "X") names the row's Command class, pulled as
   // X.java: it replaces the calls found into the Command box's file.
