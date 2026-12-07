@@ -594,6 +594,31 @@ function searchIndex(rows, api) {
   return matchEndpoints((rows || []).map(r => ({ ...r, paths: [r.path] })), api).map(({ paths, ...m }) => m);
 }
 
+// The Components index (Repository tab, Processor list: { name, cls, file, line }, name null without
+// @Component) searched for a class. Both return { row } for one match, { several: rows } when more
+// than one class fits (never a guess), or null.
+const simpleName = cls => String(cls || '').split('.').pop().split('$')[0];
+function pickOne(rows) {
+  return rows.length === 1 ? { row: rows[0] } : rows.length ? { several: rows } : null;
+}
+
+// By class: the same package and class (exact: true), else the class name alone.
+function findClass(rows, cls) {
+  const outer = String(cls || '').split('$')[0];
+  const same = (rows || []).filter(r => r.cls === outer);
+  if (same.length) return { ...pickOne(same), exact: true };
+  return pickOne((rows || []).filter(r => simpleName(r.cls) === simpleName(cls)));
+}
+
+// By bean name, as a last resort: submitPaymentProcessor -> a class named SubmitPaymentProcessor. A
+// class whose @Component gives it another name is left out: it is not registered under this one.
+function findClassForBean(rows, bean) {
+  const name = String(bean || '');
+  if (!name) return null;
+  const cls = name.charAt(0).toUpperCase() + name.slice(1);
+  return pickOne((rows || []).filter(r => !r.name && simpleName(r.cls) === cls));
+}
+
 // Lines that mention the eCommAPI text or its last path segment.
 function textHits(src, api) {
   const target = normaliseApi(api);
@@ -645,7 +670,7 @@ function classInfo(src) {
   return { pkg, cls, kind: decl[1], line, component, processor };
 }
 
-const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, normaliseApi, stripComments, classInfo };
+const api = { analyse, findEndpoints, findMethods, traceFlows, commandHandlerOf, findRouteSections, findRouteLines, matchEndpoints, searchIndex, findClass, findClassForBean, normaliseApi, stripComments, classInfo };
 if (typeof module === 'object' && module.exports) module.exports = api;
 else window.StoryZJava = api;
 })();

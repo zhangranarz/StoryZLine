@@ -1289,3 +1289,26 @@ test('Processor list: package, class, @Component and Camel Processor of the Java
   assert.strictEqual(classInfo('package p;\nclass B implements ProcessorFactory, AsyncProcessorish {}').processor, false);
   assert.deepStrictEqual(classInfo('// nothing here').cls, '');
 });
+
+test('Components index: a class by its full name, by class name, and by bean name; never a guess', () => {
+  const { findClass, findClassForBean } = require('../public/shared/java');
+  const rows = [
+    { name: 'fraudScore', cls: 'a.fraud.FraudScoreProcessor', file: 'F.java' },
+    { name: null, cls: 'a.SubmitPaymentProcessor', file: 'S.java' },
+    { name: null, cls: 'a.v1.CheckProcessor', file: 'v1/C.java' },
+    { name: null, cls: 'a.v2.CheckProcessor', file: 'v2/C.java' },
+  ];
+  // Another module: package and class the same, or only the class name; an inner class by its outer one.
+  assert.deepStrictEqual(findClass(rows, 'a.SubmitPaymentProcessor'), { row: rows[1], exact: true });
+  assert.deepStrictEqual(findClass(rows, 'a.SubmitPaymentProcessor$Inner'), { row: rows[1], exact: true });
+  assert.deepStrictEqual(findClass(rows, 'old.SubmitPaymentProcessor'), { row: rows[1] });
+  assert.deepStrictEqual(findClass(rows, 'a.v2.CheckProcessor'), { row: rows[3], exact: true });
+  assert.deepStrictEqual(findClass(rows, 'old.CheckProcessor'), { several: [rows[2], rows[3]] });
+  assert.strictEqual(findClass(rows, 'a.Nothing'), null);
+  // Last resort: bean:submitPaymentProcessor -> SubmitPaymentProcessor.
+  assert.deepStrictEqual(findClassForBean(rows, 'submitPaymentProcessor'), { row: rows[1] });
+  assert.deepStrictEqual(findClassForBean(rows, 'checkProcessor'), { several: [rows[2], rows[3]] });
+  assert.strictEqual(findClassForBean(rows, 'fraudScoreProcessor'), null);  // registered as fraudScore instead
+  assert.strictEqual(findClassForBean(rows, 'paymentProcessor'), null);     // part of a name is not enough
+  assert.strictEqual(findClassForBean(undefined, 'x'), null);
+});
