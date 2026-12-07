@@ -8,5 +8,9 @@
         <process ref="limitCheck"/>
         <to uri="bean:paymentFee"/>
         <to uri="direct:spl.audit"/>
+        <to uri="velocity:templates/payNotice.vm"/>
+        <to uri="velocity:templates/splFooter.vm"/>
+        <to uri="velocity:templates/gone.vm"/>
+        <toD uri="velocity:templates/${header.lang}/mail.vm"/>
     </route>
 </routes>

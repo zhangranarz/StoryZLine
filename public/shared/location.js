@@ -182,7 +182,7 @@
   // ("*Processor.java"), in any folder, or anywhere under one ("base/*Processor.java"). Case is not minded.
   function folderTest(entry) {
     const parts = entry.split('/').filter(Boolean).map(globToRegExp);
-    const file = /\.(java|xml)$/i.test(entry) ? parts.pop() : null;
+    const file = /\.(java|xml|vm)$/i.test(entry) ? parts.pop() : null;
     return p => {
       const folders = p.split('/');
       const name = folders.pop();
@@ -289,6 +289,42 @@
     };
   }
 
+  // The module of a file: its folders before src/main (or src/test), else before resources.
+  function moduleOf(path) {
+    const m = /^(.*?)(?:^|\/)(?:src\/(?:main|test)|resources)\//i.exec(path);
+    return m ? m[1] : path.split('/').slice(0, -1).join('/');
+  }
+  // The name a template is called by: its path under the resources folder, else from its template(s) folder.
+  function templateName(path) {
+    const m = /(?:^|\/)resources\/(.+)$/i.exec(path) || /(?:^|\/)(templates?\/.+)$/i.exec(path);
+    return m ? m[1] : path.split('/').pop();
+  }
+
+  // Looks templates (and other resources) up in a file list, like javaFinder: (xmlPath, "templates/x.vm") ->
+  //   { path, how: 'module' | 'repo', others }  a file whose path ends in that name, in the module of the
+  //                                             XML file or another one (others: the rest)
+  //   { path, how: 'name', others: [] }         only the file name fits, and only one file has it
+  //   { several: [paths] } or null
+  function templateFinder(paths) {
+    const byName = new Map();
+    for (const p of paths) {
+      if (/\.java$/i.test(p)) continue;
+      const name = p.slice(p.lastIndexOf('/') + 1);
+      if (!byName.has(name)) byName.set(name, []);
+      byName.get(name).push(p);
+    }
+    return (xmlPath, resource) => {
+      const every = byName.get(resource.split('/').pop()) || [];
+      const main = every.filter(p => !isTestFile(p));
+      const all = main.length ? main : every;
+      const home = moduleOf(xmlPath);
+      const rank = p => (moduleOf(p) === home ? 0 : 2) + (templateName(p) === resource ? 0 : 1);
+      const [path, ...others] = all.filter(p => p === resource || p.endsWith('/' + resource)).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+      if (path) return { path, how: moduleOf(path) === home ? 'module' : 'repo', others };
+      return all.length === 1 ? { path: all[0], how: 'name', others: [] } : all.length ? { several: all } : null;
+    };
+  }
+
   // A cheap authenticated request that confirms the URL and login work.
   function loginCheckUrl(cfg) {
     checkBaseUrl(cfg);
@@ -364,7 +400,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, helperFolders, isTestFile,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, helperFolders, isTestFile, templateName, templateFinder,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;

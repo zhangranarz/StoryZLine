@@ -84,6 +84,7 @@
             <button type="button" class="subtab subsubtab" role="tab" data-ecsub="routeflow" aria-controls="ec-route-routeflow" aria-selected="false" tabindex="-1">Flow</button>
             <button type="button" class="subtab subsubtab" role="tab" data-ecsub="routefile" aria-controls="ec-route-routefile" aria-selected="false" tabindex="-1">File</button>
             <button type="button" class="subtab subsubtab" role="tab" data-ecsub="processor" aria-controls="ec-route-processor" aria-selected="false" tabindex="-1">Processor</button>
+            <button type="button" class="subtab subsubtab" role="tab" data-ecsub="template" aria-controls="ec-route-template" aria-selected="false" tabindex="-1">Template</button>
           </div>
           <div class="ec-subsub" id="ec-route-routeflow" data-ecsub="routeflow" role="tabpanel">
             <div id="route-flow-card" class="card" hidden>
@@ -101,6 +102,10 @@
           <div class="ec-subsub" id="ec-route-processor" data-ecsub="processor" role="tabpanel">
             <div class="ec-slot" id="slot-processor"></div>
             <p class="note ec-empty">No Processor: no bean of the Route flow has a &lt;bean class&gt; in the pulled files.</p>
+          </div>
+          <div class="ec-subsub" id="ec-route-template" data-ecsub="template" role="tabpanel">
+            <div class="ec-slot" id="slot-template"></div>
+            <p class="note ec-empty">No Template: no Route file was pulled.</p>
           </div>
         </div>
         <div class="ec-sub" id="ec-endpoint" data-ec="endpoint" role="tabpanel">
@@ -155,6 +160,7 @@
           <button type="button" class="subtab" role="tab" id="sub-endpoints" data-sub="endpoints" aria-controls="ep-result" aria-selected="false" tabindex="-1">Endpoints <span class="subtab-count" id="sub-endpoints-count"></span></button>
           <button type="button" class="subtab" role="tab" id="sub-routes" data-sub="routes" aria-controls="rm-result" aria-selected="false" tabindex="-1">Routes <span class="subtab-count" id="sub-routes-count"></span></button>
           <button type="button" class="subtab" role="tab" id="sub-beans" data-sub="beans" aria-controls="bm-result" aria-selected="false" tabindex="-1">Components <span class="subtab-count" id="sub-beans-count" title="Beans in the XML files"></span></button>
+          <button type="button" class="subtab" role="tab" id="sub-templates" data-sub="templates" aria-controls="tm-result" aria-selected="false" tabindex="-1">Template <span class="subtab-count" id="sub-templates-count"></span></button>
         </div>
       <section id="repo-result" class="card repo-sub" data-sub="folders" role="tabpanel" aria-labelledby="sub-folders">
         <div class="card-title rf-title">Folders <span id="repo-state" class="state"></span>
@@ -196,6 +202,23 @@
         <div class="table-wrap">
           <table id="rm-table" hidden>
             <thead><tr><th>Route Id</th><th>From URI</th><th>File</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <section id="tm-result" class="card repo-sub" data-sub="templates" role="tabpanel" aria-labelledby="sub-templates">
+        <div class="card-title rf-title">Template <span id="tm-state" class="state"></span>
+          <span class="rf-all">
+            <span class="ep-folder-label">.vm files under folders</span>
+            <input id="tm-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas. Also: mail* (names starting with mail), mail/templates (folders in a row), *.vm (every .vm file)" placeholder="template, templates" autocomplete="off">
+            <button id="tm-go" type="button">Map templates</button>
+            <button id="tm-copy" type="button" hidden>Copy</button>
+          </span>
+        </div>
+        <p id="tm-note" class="note" hidden></p>
+        <div class="table-wrap">
+          <table id="tm-table" hidden>
+            <thead><tr><th>Template</th><th>Used by route</th><th>File path</th><th>File</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>

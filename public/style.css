@@ -100,8 +100,8 @@ button:disabled { opacity: .6; cursor: wait; }
 .find-result > details[open] > .find-body { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
 /* Repository tab: the Endpoints mapping list. */
 .ep-folder-label { color: var(--muted); font-size: 12px; font-weight: 400; }
-#ep-folder, #rm-folder, #pm-folder, #um-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
-#rm-folder, #pm-folder { width: 12rem; }
+#ep-folder, #rm-folder, #tm-folder, #pm-folder, #um-folder { width: 9rem; padding: 4px 10px; font-size: 13px; }
+#rm-folder, #tm-folder, #pm-folder { width: 12rem; }
 #um-folder { width: 20rem; max-width: 100%; }
 .folder-more button { margin: 0 4px 4px 0; padding: 2px 10px; font-size: 12px; }
 #ep-folder { width: 20rem; max-width: 100%; }
@@ -222,8 +222,8 @@ pre { margin: 0; overflow: auto; max-height: 75vh; background: var(--code-bg); f
 .rf-kind { display: inline-block; min-width: 5.5em; color: var(--accent); font: 600 12px ui-monospace, Consolas, monospace; }
 .rf-detail { color: var(--muted); }
 .rf-line { margin-left: 6px; color: var(--gutter); font-size: 12px; }
-.rf-link, .rf-proc { margin-left: 6px; font-size: 12px; font-weight: 600; }
-.rf-proc { color: var(--ok); }
+.rf-link, .rf-proc, .rf-tpl { margin-left: 6px; font-size: 12px; font-weight: 600; }
+.rf-proc, .rf-tpl { color: var(--ok); }
 .rf-note { margin-left: 6px; color: var(--muted); font-size: 12px; font-style: italic; }
 .rf-sub { margin: 4px 0 6px; padding: 2px 0 2px 10px; border-left: 2px solid var(--accent); }
 .rf-sub.rf-ref { border-left-color: var(--ok); }

@@ -1664,3 +1664,33 @@ test('demo spl-payments extends spl-core: paths, API, Controller and Processors 
   const xml = files.find(p => p.endsWith('core-beans.xml'));
   assert.strictEqual(F.locate(javaFinder(files)(xml, 'com.spl.core.processor.LimitProcessor').path, family[0]).repo, 'spl-payments');
 });
+
+test('Velocity templates: the velocity: steps of a route, and their .vm files', () => {
+  const { parseRoutes, templateRef, routeTemplates } = require('../public/shared/camel');
+  const { templateFinder, templateName, filesInFolders } = require('../public/shared/location');
+  const { mergeFiles } = require('../public/shared/family');
+  const of = target => { const r = templateRef({ kind: 'to', target }); return r && (r.dynamic ? 'dynamic' : r.resource); };
+  assert.deepStrictEqual([
+    'velocity:templates/a.vm', 'velocity:templates/a.vm?encoding=UTF-8', 'velocity://templates/a.vm', 'velocity:/templates/a.vm', 'Velocity:classpath:/templates/a.vm', 'velocity:file:./templates/a.vm',
+  ].map(of), Array(6).fill('templates/a.vm'));
+  assert.deepStrictEqual(['velocity:t/${header.x ? 1 : 2}.vm', 'velocity:{{mail.template}}', 'velocity:bean:x', 'velocity:', 'direct:velocity', 'bean:x'].map(of), ['dynamic', 'dynamic', null, null, null, null]);
+  assert.strictEqual(templateRef({ kind: 'log', target: 'velocity:a.vm' }), null);
+  const [route] = parseRoutes('<routes>\n<route id="r"><from uri="direct:a"/>\n<to url="velocity:templates/a.vm"/>\n<choice><when><simple>x</simple>\n<to uri="velocity:templates/b.vm"/><to uri="velocity:templates/a.vm"/></when></choice></route></routes>');
+  assert.deepStrictEqual(routeTemplates(route).map(t => [t.resource, t.line]), [['templates/a.vm', 3], ['templates/b.vm', 5]]);
+
+  const files = ['app/src/main/resources/templates/a.vm', 'lib/src/main/resources/templates/a.vm', 'lib/src/main/resources/templates/mail/b.vm', 'app/src/test/resources/templates/b.vm',
+    'app/src/main/resources/x/c.vm', 'lib/src/main/resources/y/c.vm', 'app/src/main/webapp/template/d.vm', 'app/src/main/resources/templates/a.xml'];
+  const find = templateFinder(files);
+  const xml = 'app/src/main/resources/routes/r.xml';
+  assert.deepStrictEqual(find(xml, 'templates/a.vm'), { path: files[0], how: 'module', others: [files[1]] });
+  assert.strictEqual(find('lib/src/main/resources/r.xml', 'templates/a.vm').path, files[1]);
+  assert.deepStrictEqual([find(xml, 'templates/mail/b.vm').how, find(xml, 'templates/b.vm').how, find(xml, 'template/d.vm').how], ['repo', 'name', 'module']);
+  assert.deepStrictEqual(find(xml, 'templates/c.vm'), { several: [files[4], files[5]] });
+  assert.strictEqual(find(xml, 'templates/none.vm'), null);
+  assert.deepStrictEqual([files[2], files[6], 'a/b.vm'].map(templateName), ['templates/mail/b.vm', 'template/d.vm', 'b.vm']);
+  assert.strictEqual(filesInFolders(files, ['template', 'templates'], '.vm').length, 5);
+  assert.strictEqual(filesInFolders(files, ['*.vm'], '.vm').length, 7);
+  // A template in both repositories: the extending one's.
+  const both = mergeFiles([{ project: 'P', repo: 'pay', files: [files[0]] }, { project: 'P', repo: 'core', files: ['src/main/resources/templates/a.vm', 'src/main/resources/templates/z.vm'] }]);
+  assert.deepStrictEqual(both.map(p => p.split('/').pop()), ['a.vm', 'z.vm']);
+});

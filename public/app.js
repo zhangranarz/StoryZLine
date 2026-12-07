@@ -564,7 +564,7 @@ $('pick-clear').addEventListener('click', () => {
 
 // The results in sub-tabs (Folders, Endpoints, Routes, Beans): one shows at a time; the choice is
 // remembered in this browser. Each sub-tab shows its count, taken from its card's state line.
-const REPO_SUBS = ['folders', 'endpoints', 'routes', 'beans'];
+const REPO_SUBS = ['folders', 'endpoints', 'routes', 'beans', 'templates'];
 function showRepoSub(name, focus = false) {
   if (!REPO_SUBS.includes(name)) name = 'folders';
   for (const k of REPO_SUBS) {
@@ -587,7 +587,7 @@ $('repo-subtabs').addEventListener('keydown', e => {
   showRepoSub(REPO_SUBS[(now + (e.key === 'ArrowRight' ? 1 : REPO_SUBS.length - 1)) % REPO_SUBS.length], true);
 });
 // The count on each sub-tab follows its card's state line ("17 files, …", "reading 2 of 6 files…").
-for (const [k, id] of [['folders', 'repo-state'], ['endpoints', 'ep-state'], ['routes', 'rm-state'], ['beans', 'bm-state']]) {
+for (const [k, id] of [['folders', 'repo-state'], ['endpoints', 'ep-state'], ['routes', 'rm-state'], ['beans', 'bm-state'], ['templates', 'tm-state']]) {
   const update = () => {
     const text = $(id).textContent;
     const n = /reading/.test(text) ? '…' : ((text.match(/\d[\d,]*/) || [''])[0]);
@@ -1018,7 +1018,7 @@ const rmIndexKey = (baseUrl, project, repo) => 'rm' + epIndexKey(baseUrl, projec
 function saveRmIndex(scan, folder, rows) {
   const data = {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
-    rows: rows.map(({ id, from, froms, calls, beans, line, file }) => ({ id, from, froms, calls, beans, line, file })),
+    rows: rows.map(({ id, from, froms, calls, beans, templates, line, file }) => ({ id, from, froms, calls, beans, templates, line, file })),
   };
   return saveIndex(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
@@ -1261,6 +1261,8 @@ async function mapRoutes() {
   rmRows = [];
   bmRows = [];
   bmDone = false;
+  rmDone = false;
+  mapTemplates();  // says it is reading; it needs the routes
   $('bm-copy').hidden = true;
   $('bm-table').hidden = true;
   $('bm-state').textContent = 'reading…';
@@ -1274,6 +1276,8 @@ async function mapRoutes() {
     $('bm-note').textContent = 'No XML files to read: see Routes.';
     $('bm-note').className = 'note';
     $('bm-note').hidden = false;
+    rmDone = true;
+    await mapTemplates();
     return;
   }
   note('');
@@ -1288,7 +1292,7 @@ async function mapRoutes() {
     filesRead++;
     const routes = Camel.parseRoutes(res.content);
     if (!routes.length) noRoute++;
-    for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
+    for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), templates: Camel.routeTemplates(r), line: r.line, file, browse: res.loc.browseUrl });
     for (const b of Camel.beanDefs(res.content)) bmRows.push({ ...b, file, browse: res.loc.browseUrl });
   });
   if (run !== rmRun) return;
@@ -1326,7 +1330,107 @@ async function mapRoutes() {
     dups ? `${dups} From URI${dups === 1 ? ' is' : 's are'} used by more than one route (marked).` : '',
     listNote.failed(failed),
   ].filter(Boolean).join(' '), failed.length > 0);
+  rmDone = true;
+  await mapTemplates();
 }
+
+// ---- Repository › Template: the Velocity templates (.vm files), and the routes that use them by
+// <to uri="velocity:templates/x.vm"/>. Only file names are needed; the routes are those of the Routes list. ----
+
+let tmRows = [];
+let tmRun = 0;
+let rmDone = false;  // the Routes list is complete
+const TM_FOLDERS = 'template, templates';
+$('tm-folder').value = store.get('tmFolder') || TM_FOLDERS;
+$('tm-folder').addEventListener('input', () => store.set('tmFolder', $('tm-folder').value.trim()));
+$('tm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapTemplates(); } });
+$('tm-go').addEventListener('click', () => mapTemplates());
+
+async function mapTemplates() {
+  if (!repoScan) return;
+  const scan = repoScan;
+  const run = ++tmRun;
+  const folder = $('tm-folder').value.trim() || TM_FOLDERS;
+  tmRows = [];
+  $('tm-table').hidden = $('tm-copy').hidden = $('tm-note').hidden = true;
+  $('tm-state').textContent = 'reading the routes…';
+  $('tm-state').className = 'state';
+  if (!rmDone) return;  // mapRoutes calls this again
+  const { files, complete } = await familyFinder(scan.family, connection());
+  if (run !== tmRun || repoScan !== scan) return;
+
+  // The .vm files under the folders, of this repository and its bases.
+  const isTest = Loc.isTestFile(scan.folder + '/');
+  const rows = [scan, ...scan.parents].flatMap((s, level) => Loc.filesInFolders(s.files, folderNames(folder), '.vm').filter(p => isTest || !Loc.isTestFile(p))
+    .map(p => ({ resource: Loc.templateName(p), file: Family.nameFrom(scan, s, p), level, uses: [], how: '' })));
+  Family.markOverrides(rows, r => [r.resource]);
+  const byFile = new Map(rows.map(r => [r.file, r]));
+  const listed = rows.length;
+
+  // Each route's templates: a file of the list, a file elsewhere (added), or none (added as not found).
+  const find = Loc.templateFinder(files);
+  const missing = new Map();
+  let dynamic = 0;
+  for (const route of rmRows.filter(r => !r.overridden)) {
+    for (const t of route.templates || []) {
+      if (t.dynamic) { dynamic++; continue; }
+      const use = { id: route.id || route.from, file: route.file, line: t.line, browse: route.browse };
+      const hit = find(route.file, t.resource);
+      if (hit && hit.path) {
+        if (!byFile.has(hit.path)) {
+          const w = Family.locate(hit.path, scan);
+          const row = { resource: t.resource, file: hit.path, level: levelIn(scan.family, w), uses: [], how: '', overridden: false, overrides: [] };
+          byFile.set(hit.path, row);
+          rows.push(row);
+        }
+        byFile.get(hit.path).uses.push({ ...use, byName: hit.how === 'name' ? t.resource : '' });
+      } else {
+        if (!missing.has(t.resource)) missing.set(t.resource, { resource: t.resource, file: '', level: 0, uses: [], several: hit ? hit.several : null });
+        missing.get(t.resource).uses.push(use);
+      }
+    }
+  }
+  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  tmRows = [...rows, ...missing.values()].sort((a, b) => byText(a.resource, b.resource) || a.level - b.level || byText(a.file, b.file));
+
+  const mark = Loc.isCloud(scan.cfg) ? '#lines-' : '#';
+  const useHtml = u => `<code>${esc(u.id)}</code> <a href="${esc(u.browse)}${mark}${u.line}" target="_blank" rel="noopener" title="${esc(plainPath(u.file))}">${esc(u.file.split('/').pop())}:${u.line}</a>` +
+    (u.byName ? ` <span class="rf-tag" title="The route says ${esc(u.byName)}: only the file name fits">by name</span>` : '');
+  $('tm-table').querySelector('tbody').innerHTML = tmRows.map(r => `
+    <tr${r.overridden ? ' class="overridden"' : ''}>
+      <td><code>${esc(r.resource)}</code>${r.file ? levelTag(scan, r) : ''}</td>
+      <td>${r.uses.map(useHtml).join('<br>') || '<span class="none">—</span>'}</td>
+      <td>${r.file ? `<code class="file-path">${esc(plainPath(r.file).split('/').slice(0, -1).join('/')) || '/'}</code>` : '<span class="none">—</span>'}</td>
+      <td>${r.file ? `<a href="${esc(browseUrlOf(scan, r.file))}" target="_blank" rel="noopener" title="${esc(plainPath(r.file))}">${esc(r.file.split('/').pop())}</a>`
+        : r.several ? `<span class="rf-note bad" title="${esc(r.several.map(plainPath).join(', '))}">${r.several.length} files of this name, in other folders</span>`
+        : `<span class="rf-note bad">${complete ? 'not in the repository' : 'not found (the file list is incomplete)'}</span>`}</td>
+    </tr>`).join('');
+  $('tm-table').hidden = $('tm-copy').hidden = !tmRows.length;
+  const own = rows.filter(r => !r.level);
+  const used = own.filter(r => r.uses.length).length;
+  $('tm-state').textContent = `${own.length} template${own.length === 1 ? '' : 's'}, ${used} used by a route${baseCount(scan, rows)}`;
+  $('tm-state').className = 'state' + (rows.length && !missing.size ? ' ok' : '');
+  const text = [
+    !listed ? `No .vm file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map templates.` : '',
+    missing.size ? `${missing.size} template${missing.size === 1 ? '' : 's'} named in a route ${missing.size === 1 ? 'was' : 'were'} not found.` : '',
+    dynamic ? `${dynamic} velocity: call${dynamic === 1 ? ' has' : 's have'} a name filled in when the application runs (\${…} or {{…}}), so not matched.` : '',
+    own.length > used ? 'A template without a route can still be used by Java code, by a route that is not in the Routes list, or by another template.' : '',
+  ].filter(Boolean).join(' ');
+  $('tm-note').textContent = text;
+  $('tm-note').hidden = !text;
+}
+
+$('tm-copy').addEventListener('click', async () => {
+  const text = [['Template', 'Used by route', 'Route file', 'Line', 'File path', 'File', 'Repository'],
+    ...tmRows.flatMap(r => (r.uses.length ? r.uses : [null]).map(u => [r.resource, u ? u.id : '', u ? plainPath(u.file) : '', u ? u.line : '',
+      plainPath(r.file).split('/').slice(0, -1).join('/'), r.file ? r.file.split('/').pop() : 'not found', r.file ? levelText(repoScan, r) : '']))].map(cols => cols.join('\t')).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setRepoStatus(`${tmRows.length} templates copied (tab-separated, pastes into Excel).`);
+  } catch {
+    setRepoStatus('Clipboard not available in this browser.', true);
+  }
+});
 
 function drawRouteTable(scan) {
   const cloud = Loc.isCloud(scan.cfg);
@@ -2040,7 +2144,7 @@ $('api').addEventListener('input', () => { $('find-ep-result').hidden = true; })
 
 // ---- Pull the files and follow API path -> Endpoint -> API -> Controller ----
 
-const FILE_ORDER = ['route', 'processor', 'endpoint', 'api', 'controller', 'command'];
+const FILE_ORDER = ['route', 'processor', 'template', 'endpoint', 'api', 'controller', 'command'];
 let view = null;  // { files, flows, selected, panes, whole }
 
 // Pulls one file from Bitbucket: c.url is a file URL or a path inside cfg's project and repository.
@@ -2290,6 +2394,9 @@ function render(results, apiPath, handlers = {}) {
   view.procs = new Map();  // by project/repo/path: { cls, simple, path, def, methods, state, file? }
   view.rowProcs = [];      // the selected row's, one tab each in the Processor pane
   view.procTab = 0;
+  view.templates = new Map();  // Velocity templates the routes use: { key, resource, name, state, file?, via }
+  view.rowTemplates = [];      // the selected row's, one tab each in the Template pane
+  view.templateTab = 0;
   view.linkable = [['controller', 'Controller'], ['api', 'API']].flatMap(([key, label]) =>
     (src(key) != null ? Java.findMethods(src(key)).map(m => ({ key, label, name: m.name, declLine: m.declLine })) : []));
   $('result').hidden = false;
@@ -2354,7 +2461,7 @@ function render(results, apiPath, handlers = {}) {
   // Each code pane goes in its slot in the sub-tabs (Route file, Processor, Endpoint, API, Controller, Command).
   for (const slot of document.querySelectorAll('#result .ec-slot')) slot.innerHTML = '';
   for (const key of FILE_ORDER) {
-    if (!files[key] && !(key === 'command' && flows.rows.some(r => r.commandAuto)) && !(key === 'processor' && view.camel.length)) continue;
+    if (!files[key] && !(key === 'command' && flows.rows.some(r => r.commandAuto)) && !((key === 'processor' || key === 'template') && view.camel.length)) continue;
     const pane = $('pane-template').content.firstElementChild.cloneNode(true);
     pane.dataset.pane = key;
     $('slot-' + key).append(pane);
@@ -2363,12 +2470,12 @@ function render(results, apiPath, handlers = {}) {
   select(0);
 }
 
-// ---- eComm results in sub-tabs: Process (Diagram, Flow), Route (Flow, File, Processor),
+// ---- eComm results in sub-tabs: Process (Diagram, Flow), Route (Flow, File, Processor, Template),
 // Endpoint, APIController (API, Controller, Command). The choices are remembered in this browser. ----
 
-const EC_SUBS = { process: ['diagram', 'flow'], route: ['routeflow', 'routefile', 'processor'], endpoint: ['endpoint'], apictl: ['api', 'controller', 'command'] };
+const EC_SUBS = { process: ['diagram', 'flow'], route: ['routeflow', 'routefile', 'processor', 'template'], endpoint: ['endpoint'], apictl: ['api', 'controller', 'command'] };
 // Where each code pane is: [sub-tab, sub-sub-tab].
-const PANE_TAB = { route: ['route', 'routefile'], processor: ['route', 'processor'], endpoint: ['endpoint', 'endpoint'], api: ['apictl', 'api'], controller: ['apictl', 'controller'], command: ['apictl', 'command'] };
+const PANE_TAB = { route: ['route', 'routefile'], processor: ['route', 'processor'], template: ['route', 'template'], endpoint: ['endpoint', 'endpoint'], api: ['apictl', 'api'], controller: ['apictl', 'controller'], command: ['apictl', 'command'] };
 
 function showEc(sub, subsub, focus = false) {
   if (!EC_SUBS[sub]) sub = 'process';
@@ -2437,6 +2544,7 @@ function select(i) {
     view.routeTab = first >= 0 ? first : Math.max(0, view.routeFiles.findIndex(f => f.content != null));
   }
   view.procTab = 0;
+  view.templateTab = 0;
   for (const tr of $('flow').querySelectorAll('tbody tr[data-row]')) tr.classList.toggle('sel', Number(tr.dataset.row) === i);
   drawRouteFlow();  // first: it finds the row's Processors for the Processor pane
   for (const key of Object.keys(view.panes)) drawPane(key);
@@ -2527,6 +2635,42 @@ async function loadProc(p, loc) {
   if (view.panes.processor) drawPane('processor');
 }
 
+// The template of a velocity: step, pulled once: found by its name in the XML file's module, then in the
+// whole repository (and its family, see familyFor).
+function templateFor(resource, file, line) {
+  const { loc } = view.routeFiles[file];
+  const key = `${loc ? `${Family.nameOf(loc)}/${loc.path}` : file}|${resource}`;
+  if (!view.templates.has(key)) {
+    const t = { key, resource, name: resource.split('/').pop(), from: { file, line }, state: loc ? 'loading' : 'error', error: loc ? '' : 'can\'t tell its repository', file: null, via: '' };
+    view.templates.set(key, t);
+    if (loc) loadTemplate(t, loc);
+  }
+  return view.templates.get(key);
+}
+
+async function loadTemplate(t, loc) {
+  const { templates } = view;
+  const conn = connection();
+  const family = view.family.some(r => Family.sameRepo(r, loc)) ? view.family : [{ project: loc.project, repo: loc.repo }];
+  const { files, complete } = await familyFinder(family, conn, loc);
+  const hit = Loc.templateFinder(files)(Family.nameFrom(family[0], loc, loc.path), t.resource);
+  if (hit && hit.path) {
+    const w = Family.locate(hit.path, family[0]);
+    t.file = await fetchFile({ key: 'template', label: 'Template', url: w.path }, { ...conn, project: w.project, repo: w.repo, branch: Family.sameRepo(w, loc) ? loc.ref : '' }, conn);
+    t.via = hit.how === 'name' ? 'name' : hit.how === 'repo' && Family.sameRepo(w, loc) ? 'repo' : '';
+    t.others = hit.others.map(p => Family.locate(p, family[0]).path);
+    t.error = t.file.error || '';
+  } else {
+    t.error = hit ? `${hit.several.length} files are named ${t.name}, none in that folder: ${hit.several.map(p => Family.locate(p, family[0]).path).join(', ')}`
+      : complete ? `no ${t.resource} in ${family.map(r => r.repo).join(' or ')}` : 'the file list of the repository could not be read completely';
+  }
+  t.state = t.error ? 'error' : 'ok';
+  if (!view || view.templates !== templates) return;  // pulled again meanwhile
+  drawRouteFlow();
+  if (view.panes.template) drawPane('template');
+}
+const templateTags = t => `${repoTag(t.file && t.file.loc)}${t.via === 'repo' ? ' <span class="rf-tag" title="In another module than the Route file">other module</span>' : t.via === 'name' ? ' <span class="rf-tag" title="Only the file name fits, the folder differs: check it is the right file">by name</span>' : ''}`;
+
 // The line of a Processor's class declaration (1 if not found).
 function procClassLine(p) {
   if (!p.file || p.file.content == null) return 1;
@@ -2564,6 +2708,7 @@ function drawRouteFlow() {
     return c && { ...c, release: x.release, latest: x.latest };
   }).filter(Boolean);
   view.rowProcs = [];
+  view.rowTemplates = [];
   $('route-flow-card').hidden = !found.length;
   if (!found.length) return;
   const multi = view.routeFiles.length > 1;
@@ -2616,10 +2761,22 @@ function drawRouteFlow() {
       : p.state === 'nopath' ? ' <span class="rf-note bad">can\'t tell where its Java file is</span>' : '';
     return `${methodLink} <a href="#" class="rf-proc" data-proc="${esc(p.key)}" title="${esc(p.cls)}">→ class ${esc(p.simple)}</a>${repoTag(p.file && p.file.loc)}${def.byName || p.via === 'name' ? ' <span class="rf-tag" title="Matched by class name only: check it is the right class">by name</span>' : ''}${profile(def)}${state}${others}`;
   };
+  // A velocity: step: a link to its template (the Template pane).
+  const templateHtml = s => {
+    const r = Camel.templateRef(s);
+    if (!r) return '';
+    if (r.dynamic) return ' <span class="rf-note">the template\'s name is filled in when the application runs</span>';
+    const t = templateFor(r.resource, s.file, s.line);
+    const uri = `velocity:${r.resource}`;
+    if (!refs.has(uri) || (refs.get(uri).missing && t.state !== 'error')) refs.set(uri, { uri, kind: 'template', from: s, hit: t, missing: t.state === 'error' });
+    if (!view.rowTemplates.includes(t)) view.rowTemplates.push(t);
+    return t.state === 'error' ? ` <span class="rf-note bad">template not found: ${esc(t.error)}</span>`
+      : ` <a href="#" class="rf-tpl" data-tpl="${esc(t.key)}" title="${esc(t.file && t.file.loc ? t.file.loc.path : t.resource)}">→ template ${esc(t.name)}</a>${templateTags(t)}${t.state === 'loading' ? ' <span class="rf-note">pulling…</span>' : ''}`;
+  };
   const stepHtml = s => {
     steps++;
     let html = `<li><span class="rf-kind">${esc(s.kind)}</span>${s.target ? ` <code>${esc(s.target)}</code>` : ''}` +
-      `${s.detail ? ` <span class="rf-detail">${esc(s.detail)}</span>` : ''} ${at(s.file, s.line)}${beanHtml(s)}`;
+      `${s.detail ? ` <span class="rf-detail">${esc(s.detail)}</span>` : ''} ${at(s.file, s.line)}${beanHtml(s)}${templateHtml(s)}`;
     if (s.missing) {
       missing++;
       check(s, null);
@@ -2670,7 +2827,9 @@ function referenceCheck(refs, at, how) {
   const rows = refs.map(r => {
     const h = r.hit;
     let where;
-    if (r.kind === 'bean') {
+    if (r.kind === 'template') {
+      where = h.state === 'error' ? `<span class="rf-note bad">${esc(h.error)}</span>` : `template <a href="#" class="rf-tpl" data-tpl="${esc(h.key)}">${esc(h.file && h.file.loc ? h.file.loc.path : h.name)}</a>${templateTags(h)}`;
+    } else if (r.kind === 'bean') {
       // The bean: its <bean> definition, its class, and whether the class's Java file was pulled.
       const p = h && h.p;
       const file = !p ? '' : p.state === 'ok' ? ` <span class="rf-tag">${esc(p.path.split('/').pop())}</span>${repoTag(p.file && p.file.loc)}`
@@ -2746,6 +2905,16 @@ $('route-flow').addEventListener('click', e => {
     if (i < 0) return;
     view.procTab = i;
     jumpTo('processor', procClassLine(view.rowProcs[i]));
+    return;
+  }
+  // → template x.vm: its tab in the Template pane.
+  const tpl = e.target.closest('a.rf-tpl');
+  if (tpl && view) {
+    e.preventDefault();
+    const i = view.rowTemplates.findIndex(t => t.key === tpl.dataset.tpl);
+    if (i < 0) return;
+    view.templateTab = i;
+    jumpTo('template', 1);
     return;
   }
   const a = e.target.closest('a[data-line]');
@@ -2858,7 +3027,7 @@ function rowParts(key, row) {
     if (!ms.length) return { ranges: [], marks: [classLine] };
     return { ranges: mergeRanges([[classLine, classLine], ...ms.map(m => [m.startLine, m.endLine])]), marks: [classLine, ...ms.map(m => m.declLine)] };
   }
-  if (!row) return { ranges: [], marks: [] };
+  if (!row || key === 'template') return { ranges: [], marks: [] };  // a template is shown whole
   // A Command named by @CommandHandler: the whole class, its declaration marked.
   if (key === 'command' && row.commandAuto) return { ranges: [], marks: [row.commandAuto.classLine] };
   const found = (key === 'endpoint' ? [row.endpoint] : row[key]).filter(Boolean);
@@ -2885,23 +3054,25 @@ function paneFile(key) {
     const p = view.rowProcs[view.procTab];
     return p && p.file ? { ...p.file, label: 'Processor' } : null;
   }
+  if (key === 'template') return (view.rowTemplates[view.templateTab] || {}).file || null;
   return view.files[key];
 }
 
-// The Processor pane's tabs: one per class the selected row's Route flow uses.
-function drawProcTabs(pane) {
+// The tabs of the Processor pane, one per class the selected row's Route flow uses, and of the Template pane.
+function drawProcTabs(pane, key) {
+  const [items, current, data, label] = key === 'processor' ? [view.rowProcs, view.procTab, 'proc-tab', 'Processor classes'] : [view.rowTemplates, view.templateTab, 'tpl-tab', 'Templates'];
   let bar = pane.querySelector('.pane-tabs');
-  if (view.rowProcs.length < 2) { if (bar) bar.remove(); return; }
+  if (items.length < 2) { if (bar) bar.remove(); return; }
   if (!bar) {
     bar = document.createElement('div');
     bar.className = 'pane-tabs';
     bar.setAttribute('role', 'tablist');
-    bar.setAttribute('aria-label', 'Processor classes');
+    bar.setAttribute('aria-label', label);
     pane.querySelector('.pane-head').after(bar);
   }
-  bar.innerHTML = view.rowProcs.map((p, k) => {
+  bar.innerHTML = items.map((p, k) => {
     const badge = p.state === 'error' ? '<span class="tab-count bad">!</span>' : p.state === 'loading' ? '<span class="tab-count zero">…</span>' : '';
-    return `<button type="button" class="pane-tab" role="tab" data-proc-tab="${k}" aria-selected="${k === view.procTab}" title="${esc(p.cls)}">${esc(p.simple)} ${badge}</button>`;
+    return `<button type="button" class="pane-tab" role="tab" data-${data}="${k}" aria-selected="${k === current}" title="${esc(p.cls || p.resource)}">${esc(p.simple || p.name)} ${badge}</button>`;
   }).join('');
 }
 
@@ -2959,7 +3130,19 @@ function drawPane(key) {
   const f = paneFile(key);
   const pane = view.panes[key];
   const q = cls => pane.querySelector('.' + cls);
-  if (key === 'processor') drawProcTabs(pane);
+  if (key === 'processor' || key === 'template') drawProcTabs(pane, key);
+  if (!f && key === 'template') {
+    const t = view.rowTemplates[view.templateTab];
+    q('pane-label').textContent = 'Template';
+    q('pane-file').textContent = t ? t.name : '—';
+    q('pane-where').textContent = t ? t.resource : '';
+    q('pane-msg').textContent = !t ? 'No step of this row\'s Route flow uses a template (<to uri="velocity:templates/….vm"/>).' : t.state === 'loading' ? `Pulling ${t.resource}…` : `Template not found: ${t.error}.`;
+    q('pane-msg').className = 'pane-msg note' + (t && t.state === 'error' ? ' error' : '');
+    q('pane-msg').hidden = false;
+    q('pane-code').innerHTML = '';
+    q('pane-open').hidden = q('pane-toggle').hidden = q('pane-copy').hidden = true;
+    return;
+  }
   if (!f) {
     // Only @CommandHandler Commands were pulled, and this row has none; or no Processor (yet).
     const p = key === 'processor' && view.rowProcs[view.procTab];
@@ -3003,6 +3186,7 @@ function drawPane(key) {
     ? `From @CommandHandler on ${row.commandAuto.handler.method}() in the Controller${row.commandAuto.handler.validator ? ` (validator ${row.commandAuto.handler.validator})` : ''}: the whole class.`
     : key === 'route' && f.key === 'routeRef' ? 'Reference Route file: the base routes that the routes call. Its routes are not matched to the Endpoint; see the reference check in Route flow.'
     : key === 'processor' ? procMessage(view.rowProcs[view.procTab], ranges.length)
+    : key === 'template' ? templateMessage(view.rowTemplates[view.templateTab])
     : ranges.length ? ''
     : key === 'route' ? (view.byName && row
       ? `No <route>${view.routeFiles.length > 1 ? ' in this file' : ''} has a <from uri> ending in _${row.endpoint.name}: showing the whole file.`
@@ -3024,6 +3208,13 @@ function drawPane(key) {
     const el = q('pane-code').querySelector(`[data-n="${Math.min(...marks)}"]`);
     if (el) q('pane-code').scrollTop = el.offsetTop - 40;
   }
+}
+
+function templateMessage(t) {
+  const { loc } = view.routeFiles[t.from.file];
+  return `From velocity:${t.resource} in ${loc.path.split('/').pop()}:${t.from.line}.` +
+    (t.via === 'name' ? ' Found by file name only: the folder differs, so check it is the right file.' : t.via === 'repo' ? ' It is in another module than that Route file.' : '') +
+    (t.others && t.others.length ? ` Also: ${t.others.join(', ')}.` : '');
 }
 
 // Where a Processor came from: the <bean> that names its class, and which methods are shown.
@@ -3076,6 +3267,9 @@ $('result').addEventListener('click', async e => {
     view.procTab = Number(tab.dataset.procTab);
     view.whole.processor = false;
     drawPane('processor');
+  } else if (tab && tab.dataset.tplTab != null) {
+    view.templateTab = Number(tab.dataset.tplTab);
+    drawPane('template');
   } else if (tab) {
     view.routeTab = Number(tab.dataset.file);
     view.whole.route = false;

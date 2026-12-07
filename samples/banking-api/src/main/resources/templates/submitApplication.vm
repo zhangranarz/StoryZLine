@@ -1,0 +1,5 @@
+## Demo template for StoryZLine: invented, not a real application's.
+{
+  "reference": "$!{headers.reference}",
+  "status": "#if($body.accepted)ACCEPTED#else REJECTED#end"
+}

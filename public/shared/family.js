@@ -33,11 +33,11 @@
     return { project: decodeURIComponent(project), repo: decodeURIComponent(repo), path: path.join('/') };
   }
 
-  // package/Class.java of a file of the application, whatever its module; '' for other files.
-  const classPath = p => (/(?:^|\/)src\/main\/java\/(.+\.java)$/.exec(p) || [])[1] || '';
+  // package/Class.java of a file of the application, or templates/x.vm, whatever its module; '' for other files.
+  const classPath = p => (/(?:^|\/)src\/main\/(?:java\/(?=.+\.java$)|resources\/(?=.+\.vm$))(.+)$/.exec(p) || [])[1] || '';
 
   // Every file of a family (lists: [{ project, repo, files }], the extending one first), without the
-  // classes of a base that are also in a repository before it.
+  // classes and templates of a base that are also in a repository before it.
   function mergeFiles(lists) {
     const out = [];
     const classes = new Set();
