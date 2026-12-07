@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Demo Camel route file for StoryZLine (release 1.2 of the balance route): invented, not a real application's. -->
+<routes xmlns="http://camel.apache.org/schema/spring">
+
+    <route id="R1.2_getBalance">
+        <from uri="direct:R1.2_getBalance"/>
+        <setHeader name="release"><constant>1.2</constant></setHeader>
+        <to uri="bean:accountController?method=getBalance"/>
+    </route>
+</routes>

@@ -269,7 +269,44 @@
     return out;
   }
 
-  const api = { parseXml, parseRoutes, followRoutes, fromUris, internalName, beanCall, beanDefs, resolveBeans, profilesMeet, parseBeans, beanRef, routeCalls, routeBeans };
+  // The release number in a name, as [1, 2] for R1.2_submitRoute, or null: after R, Rel, Release, V, Ver or
+  // Version (R1.2, r1_2, V2, submitRouteR1.2, payment-v-1.1), else a dotted number alone (payment-spl-1.1).
+  function releaseIn(name) {
+    const text = String(name || '');
+    const m = /(?:(?<![A-Za-z0-9])(?:release|rel|version|ver|r|v)|(?<=[a-z])(?:Release|Rel|Version|Ver|R|V))[-_. ]?(\d+(?:[._-]\d+(?![A-Za-z\d]))*)/.exec(text)
+      || /(?<![A-Za-z0-9])(?:RELEASE|Release|REL|Rel|VERSION|Version|VER|Ver|R|V)[-_. ]?(\d+(?:[._-]\d+(?![A-Za-z\d]))*)/.exec(text)
+      || /(?<![A-Za-z0-9.])(\d+(?:\.\d+)+)(?![A-Za-z\d])/.exec(text);
+    return m ? m[1].split(/[._-]/).map(Number) : null;
+  }
+
+  // A route's release: from its id, else its From URI (direct: and the like), its file's name, or the nearest
+  // folder that is named after a release (routes/R1.2/submit.xml). Of "1" and "1.1", the fuller one.
+  function routeRelease({ id, uri, path }) {
+    const folders = String(path || '').split('/');
+    const file = folders.pop().replace(/\.[A-Za-z]+$/, '');
+    const folder = folders.reverse().find(f => /^(release|rel|version|ver|r|v)?[-_. ]?\d+([._-]\d+)*$/i.test(f) && releaseIn(f));
+    const all = [id, internalName(uri), file, folder].map(releaseIn).filter(Boolean);
+    return all.reduce((a, b) => (b.length > a.length && a.every((n, i) => n === b[i]) ? b : a), all[0]) || null;
+  }
+
+  function compareReleases(a, b) {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0);
+    return 0;
+  }
+
+  // Routes ({ id, uri, path }) newest release first, by number (1.10 after 1.9); those without a release last,
+  // in the order given. Each gets release ("1.10" or "") and latest: whether it has the highest release
+  // (several can), false when all have the same one or there is only one route.
+  function sortByRelease(routes) {
+    const list = routes.map(route => ({ route, rel: routeRelease(route) }));
+    list.sort((a, b) => (a.rel && b.rel ? compareReleases(b.rel, a.rel) : (a.rel ? 0 : 1) - (b.rel ? 0 : 1)));
+    const top = list.length ? list[0].rel : null;
+    const isTop = x => !!(top && x.rel && compareReleases(x.rel, top) === 0);
+    const differ = !list.every(isTop);
+    return list.map(x => ({ ...x.route, release: x.rel ? x.rel.join('.') : '', latest: differ && isTop(x) }));
+  }
+
+  const api = { releaseIn, routeRelease, sortByRelease, parseXml, parseRoutes, followRoutes, fromUris, internalName, beanCall, beanDefs, resolveBeans, profilesMeet, parseBeans, beanRef, routeCalls, routeBeans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZCamel = api;
 })();

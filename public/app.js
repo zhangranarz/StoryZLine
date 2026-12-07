@@ -2019,6 +2019,9 @@ function render(results, apiPath, handlers = {}) {
       const sections = Java.findRouteSections(f.content, flows.rows.map(r => r.endpoint.name));
       for (const r of flows.rows) r.routes.push(...(sections[r.endpoint.name] || []).map(x => ({ ...x, file: multi ? i : undefined })));
     }
+    // The same route in several releases (R1.1_submit…, R1.2_submit…): newest first, the latest marked.
+    const pathOf = x => { const f = routeFiles[x.file != null ? x.file : routeOk[0].i]; return f.loc ? f.loc.path : ''; };
+    for (const r of flows.rows) r.routes = Camel.sortByRelease(r.routes.map(x => ({ ...x, path: pathOf(x) })));
     byName = flows.rows.some(r => r.routes.length);
   }
   // Without any such route: the lines with a path matching the API (the same for every row), per file.
@@ -2074,7 +2077,7 @@ function render(results, apiPath, handlers = {}) {
   };
   // A route id, with its file when there are several Route files.
   const fileName = f => (f.loc ? f.loc.path.split('/').pop() : f.url);
-  const routeCell = x => `<code>${esc(x.id || `line ${x.start}`)}</code>${x.file != null ? `<br><small>${esc(fileName(routeFiles[x.file]))}</small>` : ''}`;
+  const routeCell = x => `<code>${esc(x.id || `line ${x.start}`)}</code>${x.latest ? ` ${releaseTag(x)}` : ''}${x.file != null ? `<br><small>${esc(fileName(routeFiles[x.file]))}</small>` : ''}`;
   $('flow').querySelector('tbody').innerHTML = flows.rows.map((r, i) => `
     <tr data-row="${i}" tabindex="0">
       <td>${esc(r.methods.join(', ')) || none}</td>
@@ -2191,10 +2194,11 @@ function select(i) {
   view.whole = {};
   view.rfTab = 0;  // a new row starts on its first route
   view.routeForce = null;
-  // The Route tab: the first file with a route for this row (else the first file with matching lines).
+  // The Route tab: the file of the row's first route, so of its latest release (else the first file with matching lines).
   if (view.routeFiles.length > 1) {
     const counts = view.routeFiles.map((f, k) => routeCount(k));
-    const first = counts.findIndex(n => n > 0);
+    const own = view.byName && view.flows.rows[i] ? view.flows.rows[i].routes : [];
+    const first = own.length ? own[0].file : counts.findIndex(n => n > 0);
     view.routeTab = first >= 0 ? first : Math.max(0, view.routeFiles.findIndex(f => f.content != null));
   }
   view.procTab = 0;
@@ -2281,12 +2285,23 @@ function procClassLine(p) {
   return p.file.content.split(/\r?\n/).findIndex(l => rx.test(l)) + 1 || 1;
 }
 
+// A route's release (see Camel.sortByRelease); the latest of the row's routes stands out.
+function releaseTag(x) {
+  if (!x.release) return '';
+  return x.latest
+    ? `<span class="release latest" title="The highest release number of this row's routes">★ Latest ${esc(x.release)}</span>`
+    : `<span class="release" title="Release number, from the route id, From URI, file or folder name">${esc(x.release)}</span>`;
+}
+
 // The Route flow of the selected row: each of its routes step by step, with direct:/seda:/vm: calls
 // followed into the routes they start (in any pulled Route file), and bean calls linked to methods.
 function drawRouteFlow() {
   const row = view.flows.rows[view.selected];
   const starts = view.byName && row ? row.routes : [];
-  const found = starts.map(x => view.camel.find(c => c.file === (x.file != null ? x.file : 0) && c.route.line === x.start)).filter(Boolean);
+  const found = starts.map(x => {
+    const c = view.camel.find(y => y.file === (x.file != null ? x.file : 0) && y.route.line === x.start);
+    return c && { ...c, release: x.release, latest: x.latest };
+  }).filter(Boolean);
   view.rowProcs = [];
   $('route-flow-card').hidden = !found.length;
   if (!found.length) return;
@@ -2369,13 +2384,13 @@ function drawRouteFlow() {
   // Several routes for the row: a tab each (route id and file), one shown at a time.
   if (!(view.rfTab >= 0 && view.rfTab < found.length)) view.rfTab = 0;
   const tabs = found.length > 1
-    ? `<div class="subtabs subsubtabs rf-tabs" role="tablist" aria-label="Routes of this row">${found.map(({ route, file }, i) =>
-      `<button type="button" class="subtab subsubtab rf-tab" role="tab" data-rf="${i}" aria-selected="${i === view.rfTab}" tabindex="${i === view.rfTab ? 0 : -1}">` +
-      `<code>${esc(route.id || route.from)}</code> <small>${esc(fileName(file))}</small></button>`).join('')}</div>`
+    ? `<div class="subtabs subsubtabs rf-tabs" role="tablist" aria-label="Routes of this row">${found.map(({ route, file, release, latest }, i) =>
+      `<button type="button" class="subtab subsubtab rf-tab${latest ? ' latest' : ''}" role="tab" data-rf="${i}" aria-selected="${i === view.rfTab}" tabindex="${i === view.rfTab ? 0 : -1}">` +
+      `<code>${esc(route.id || route.from)}</code> <small>${esc(fileName(file))}</small> ${releaseTag({ release, latest })}</button>`).join('')}</div>`
     : '';
-  $('route-flow').innerHTML = tabs + found.map(({ route, file }, i) => {
+  $('route-flow').innerHTML = tabs + found.map(({ route, file, release, latest }, i) => {
     const flow = Camel.followRoutes(route, view.camel, file);
-    return `<div class="rf-route" data-rf="${i}"${found.length > 1 && i !== view.rfTab ? ' hidden' : ''}><div class="rf-head">route <code>${esc(route.id || route.from)}</code> ${at(file, route.line)}</div>` +
+    return `<div class="rf-route" data-rf="${i}"${found.length > 1 && i !== view.rfTab ? ' hidden' : ''}><div class="rf-head">route <code>${esc(route.id || route.from)}</code> ${at(file, route.line)} ${found.length > 1 ? releaseTag({ release, latest }) : ''}</div>` +
       `<ol>${(route.froms.length ? route.froms : [{ uri: route.from, line: route.fromLine }]).map(f => `<li><span class="rf-kind">from</span> <code>${esc(f.uri)}</code> ${at(file, f.line)}</li>`).join('')}${flow.steps.map(stepHtml).join('')}</ol></div>`;
   }).join('') + referenceCheck([...refs.values()], at, how) +
     (missing ? `<p class="note">Only routes in the pulled files are followed. ${view.routeFiles.some(f => f.key === 'routeRef')
@@ -2661,14 +2676,19 @@ function drawRouteTabs(pane) {
   const shown = k => !hide || !any || counts[k] > 0 || isRef(k) || view.routeFiles[k].error || k === view.routeForce;
   if (!shown(view.routeTab)) view.routeTab = counts.findIndex(n => n > 0);
   const hidden = view.routeFiles.filter((f, k) => !shown(k)).length;
-  bar.innerHTML = view.routeFiles.map((f, k) => {
+  // Files in the order of the row's routes (newest release first), then the others.
+  const own = view.byName && view.flows.rows[view.selected] ? view.flows.rows[view.selected].routes : [];
+  const order = [...new Set([...own.map(x => x.file), ...view.routeFiles.keys()])];
+  bar.innerHTML = order.map(k => {
+    const f = view.routeFiles[k];
     if (!shown(k)) return '';
+    const latest = own.find(x => x.file === k && x.latest);
     const n = counts[k];
     const badge = f.error ? '<span class="tab-count bad">!</span>'
       : isRef(k) ? '<span class="tab-count ref" title="Reference Route file">ref</span>'
       : `<span class="tab-count${n ? '' : ' zero'}">${n}</span>`;
     return `<button type="button" class="pane-tab${n || isRef(k) ? '' : ' empty'}" role="tab" data-file="${k}" aria-selected="${k === view.routeTab}"` +
-      ` title="${esc(f.loc ? f.loc.path : f.url)}">${esc(f.loc ? f.loc.path.split('/').pop() : f.url)} ${badge}</button>`;
+      ` title="${esc(f.loc ? f.loc.path : f.url)}">${esc(f.loc ? f.loc.path.split('/').pop() : f.url)} ${badge}${latest ? releaseTag(latest) : ''}</button>`;
   }).join('') +
     `<label class="tab-filter" title="Hide the Route files where this row has no route"><input type="checkbox" class="route-hide"${hide ? ' checked' : ''}>` +
     ` Hide files without a route${hidden ? ` (${hidden} hidden)` : !any ? ' (none has one)' : ''}</label>`;

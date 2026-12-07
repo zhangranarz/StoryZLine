@@ -1207,6 +1207,9 @@ test('Repository tab demo: the Route Id -> From URI mappings of the XML files un
   walk(dir);
   const rows = files.sort().flatMap(f => Camel.parseRoutes(fs.readFileSync(f, 'utf8')).map(r => `${path.relative(dir, f).split(path.sep).join('/')}:${r.line} ${r.id} <- ${r.from}`));
   assert.deepStrictEqual(rows, [
+    'balance/balance-R1.10.xml:5 R1.10_getBalance <- direct:R1.10_getBalance',
+    'balance/balance-R1.2.xml:5 R1.2_getBalance <- direct:R1.2_getBalance',
+    'balance/balance-R1.9.xml:5 R1.9_getBalance <- direct:R1.9_getBalance',
     'base/base-routes.xml:6 audit.write <- seda:audit.write',
     'base/base-routes.xml:13 base.mask <- direct:maskSensitiveFields',
     'common/common-routes.xml:5 common.trace <- direct:common.trace',
@@ -1577,4 +1580,28 @@ test('folder boxes: names, *, folders in a row, file names; and folders with pro
   assert.strictEqual(helperFolders(mixed, [])[0].entry, 'base/*Processor.java, base/*Util.java');
   assert.strictEqual(helperFolders(mixed, ['base/*Processor.java'])[0].entry, 'base/*Util.java');
   assert.deepStrictEqual(helperFolders(files, ['processor', 'util', 'remit*', 'fx']), []);
+});
+
+test('routes of several releases: newest first by number, the latest marked', () => {
+  const { releaseIn, routeRelease, sortByRelease } = require('../public/shared/camel');
+  const cases = {
+    'R1.1_submitRoute': '1.1', 'R1.10_submitRoute': '1.10', 'R1_2_submitRoute': '1.2', 'r2.0.1-submit': '2.0.1', 'submitRoute_R1.3': '1.3', 'submitRouteR1.3': '1.3',
+    'REL1.4_submit': '1.4', 'Release-2.1_submit': '2.1', 'payments.v1.submit': '1', 'V2_submit': '2', 'payment-v-1.1': '1.1', 'payment-spl-1.1': '1.1', '1.2_submit': '1.2',
+    'R1.1_2ndSubmit': '1.1', 'submitRoute': null, 'error404': null, 'addr1': null, 'step2': null, 'OVER2': null, '': null,
+  };
+  for (const [name, want] of Object.entries(cases)) assert.strictEqual((releaseIn(name) || []).join('.') || null, want, name);
+
+  const of = (id, uri, path) => (routeRelease({ id, uri, path }) || []).join('.');
+  assert.strictEqual(of('submit', 'direct:R1.3_submit', 'routes/R1.2/a.xml'), '1.3');
+  assert.strictEqual(of('submit', 'direct:submit', 'routes/R1.2/a.xml'), '1.2');
+  assert.strictEqual(of('submit', 'http://10.0.0.1/x', 'banking-2.0/routes/a.xml'), '');
+  assert.strictEqual(of('payments.v1.submit', '', 'routes/payment-v-1.1.xml'), '1.1');
+
+  const sort = ids => sortByRelease(ids.map(id => ({ id }))).map(x => x.id + (x.latest ? '*' : ''));
+  assert.deepStrictEqual(sort(['R1.1_s', 'R1.10_s', 's', 'R1.9_s', 'R2_s']), ['R2_s*', 'R1.10_s', 'R1.9_s', 'R1.1_s', 's']);
+  assert.deepStrictEqual(sort(['R1.1_s', 'R1.2_a', 'R1.2.0_b']), ['R1.2_a*', 'R1.2.0_b*', 'R1.1_s']);
+  assert.deepStrictEqual(sort(['b', 'a']), ['b', 'a']);
+  assert.deepStrictEqual(sort(['R1.1_b', 'R1.1_a']), ['R1.1_b', 'R1.1_a']);
+  assert.deepStrictEqual(sort(['R1.1_b']), ['R1.1_b']);
+  assert.deepStrictEqual(sort([]), []);
 });
