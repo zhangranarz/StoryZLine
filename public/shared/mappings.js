@@ -26,7 +26,7 @@ function createMapper({ files, read }) {
         const code = Java.stripComments(src);
         const types = Java.mappedTypes(src);
         return {
-          path, src, types,
+          path, src, code, types,
           pkg: (code.match(/^\s*package\s+([\w.]+)\s*;/m) || [])[1] || '',
           imports: [...code.matchAll(/^\s*import\s+(static\s+)?([\w.$]+?)(\.\*)?\s*;/gm)].map(m => ({ isStatic: !!m[1], name: m[2], star: !!m[3] })),
           fields: Java.constantFields(src),
@@ -176,7 +176,7 @@ function createMapper({ files, read }) {
     const rows = [];
     const covers = [];
     const plain = new Map(file.types.map(t => [t.qualified, t]));
-    const idOf = (f, t, m) => `${f.path}#${t.qualified}#${m.declLine}`;
+    const mappingId = (f, t, m) => `${f.path}#${t.qualified}#${m.declLine}`;
 
     for (const type of await mapped(file)) {
       const ref = { file, type };
@@ -200,7 +200,7 @@ function createMapper({ files, read }) {
       const own = methodsOf(ref);
       const done = new Set();  // the methods (where the code is) that have their mapping
       for (const m of type.mapped) {
-        add(m, rawOf(plain.get(type.qualified), m), file, m.methodName, m.declLine, false, type.kind && !isClass ? idOf(file, type, m) : null);
+        add(m, rawOf(plain.get(type.qualified), m), file, m.methodName, m.declLine, false, type.kind && !isClass ? mappingId(file, type, m) : null);
         const decl = own.find(x => x.name === m.methodName && x.startLine <= m.declLine && m.declLine <= x.endLine);
         if (decl) done.add(decl);
       }
@@ -219,7 +219,7 @@ function createMapper({ files, read }) {
             if (x) { at = { file: r.file, method: x }; break; }
           }
           if (!at) continue;
-          covers.push(idOf(p.file, t, m));
+          covers.push(mappingId(p.file, t, m));
           if (done.has(at.method)) continue;  // it has its own mapping, or a nearer parent's
           add(m, rawOf(p.type, m), at.file, at.method.name, at.method.declLine, true, null);
           done.add(at.method);
@@ -267,6 +267,129 @@ function createMapper({ files, read }) {
     return rows;
   }
 
+  // ---- The API interface and the Controller behind an Endpoint ----
+
+  const idOf = ref => `${ref.file.path}#${ref.type.qualified}`;
+  const isConcrete = t => (t.kind === 'class' || t.kind === 'record' || t.kind === 'enum') && !t.abstract;
+  const hasMethod = (ref, names) => methodsOf(ref).some(m => names.includes(m.name));
+
+  // The fields of a type: name -> the type's name as written. Nested blocks and (…) are blanked first.
+  function fieldsOf(ref) {
+    let depth = 0;
+    const body = ref.file.code.slice(ref.type.open + 1, ref.type.end).replace(/"(?:[^"\\\n]|\\.)*"/g, m => ' '.repeat(m.length)).replace(/[\s\S]/g, c => {
+      if (c === '{' || c === '(') return depth++ ? ' ' : c;
+      if (c === '}' || c === ')') return --depth ? ' ' : c;
+      return depth ? ' ' : c;
+    });
+    return new Map([...body.matchAll(/(?<![\w$.@])([A-Z][\w$]*(?:\.[A-Z][\w$]*)*)(?:\s*<[^;={}]*>)?\s+([A-Za-z_$][\w$]*)\s*(?=[;=])/g)].map(m => [m[2], m[1]]));
+  }
+
+  // What the named methods of a type call on its (or its parents') fields, also through the type's
+  // own helper methods: [{ ref (the field's type, in the repository), called }].
+  async function fieldCalls(ref, names) {
+    const fields = new Map();
+    for (const r of [ref, ...await parentsOf(ref)]) for (const [n, t] of fieldsOf(r)) if (!fields.has(n)) fields.set(n, { t, r });
+    const own = methodsOf(ref);
+    const todo = own.filter(m => names.includes(m.name));
+    const seen = new Set(todo);
+    const calls = [];
+    while (todo.length) {
+      const m = todo.shift();
+      const body = ref.file.code.slice(m.bodyStart, m.bodyEnd);
+      for (const c of body.matchAll(/(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*(?:\.|::)\s*([A-Za-z_$][\w$]*)/g)) {
+        const f = fields.get(c[1]);
+        const target = f && await locateType(f.t, f.r.file, f.r.type.qualified);
+        if (target && !target.type.feign && target.file.path !== ref.file.path) calls.push({ ref: target, called: c[2] });
+      }
+      for (const c of body.matchAll(/(?<![\w$.])(?:this\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/g)) {
+        for (const x of own) if (x.name === c[1] && !seen.has(x)) { seen.add(x); todo.push(x); }
+      }
+    }
+    return calls;
+  }
+
+  // The classes that implement (or extend) a type. Only files whose name has the type's own word in it
+  // are read (PaymentApi: …Payment…), nearest first: a repository can't be searched by content.
+  const MAX_READ = 60;
+  async function implementersOf(ref) {
+    const word = ref.type.name.replace(/^I(?=[A-Z][a-z])/, '').replace(/(Api|API|Controller|Service|Interface|Facade)$/, '');
+    const key = (word.length >= 3 ? word : ref.type.name).toLowerCase();
+    const paths = [...byName.entries()].filter(([name]) => name.toLowerCase().includes(key)).flatMap(([, list]) => list)
+      .filter(p => p !== ref.file.path).sort((a, b) => closeness(b, ref.file.path) - closeness(a, ref.file.path) || a.localeCompare(b)).slice(0, MAX_READ);
+    const out = [];
+    for (let i = 0; i < paths.length; i += 6) {
+      for (const file of await Promise.all(paths.slice(i, i + 6).map(parse))) {
+        for (const type of file ? file.types.filter(isConcrete) : []) {
+          if (type.supers.length && (await parentsOf({ file, type })).some(p => idOf(p) === idOf(ref))) out.push({ file, type });
+        }
+      }
+    }
+    return out;
+  }
+
+  // A class by its simple name, when the repository has exactly one.
+  async function onlyClass(name) {
+    const paths = byName.get(name + '.java') || [];
+    const file = paths.length === 1 ? await parse(paths[0]) : null;
+    const type = file && file.types.find(t => t.qualified === name);
+    return type ? { file, type } : null;
+  }
+
+  // The API interface and the Controller behind the named methods of an Endpoint file, by
+  //   'calls': the type of the field the methods call (same method name first, then a type named
+  //            …Api or …Controller), and the class implementing it;
+  //   'route': a bean their route calls with such a method (beans: [{ name, cls }], cls when known);
+  //   'name':  XxxEndpoint -> XxxApi and XxxController, when they have such a method.
+  // Returns { api, controller, several }: each of the first two null or { path, cls, how };
+  // several: class names when more than one fits and none is chosen.
+  async function behindEndpoint(path, names, beans = []) {
+    const file = await parse(path);
+    const found = { api: null, controller: null, several: [] };
+    const type = file && (file.types.find(t => t.kind && hasMethod({ file, type: t }, names)) || null);
+    if (!type) return found;
+    const set = (part, ref, how) => { if (!found[part] && ref && ref.file.path !== path) found[part] = { path: ref.file.path, cls: ref.type.name, how, ref }; };
+    // From one type to the pair: an interface and its class, or a class and its interface.
+    const pair = async (ref, how) => {
+      if (isConcrete(ref.type)) {
+        set('controller', ref, how);
+        set('api', (await parentsOf(ref)).find(p => p.type.kind === 'interface' && hasMethod(p, names)), how);
+        return;
+      }
+      set('api', ref, how);
+      if (found.controller) return;
+      let impls = (await implementersOf(ref)).filter(x => x.file.path !== path);
+      if (impls.length > 1) { const named = impls.filter(x => /Controller/.test(x.type.name)); if (named.length) impls = named; }
+      if (impls.length === 1) set('controller', impls[0], how);
+      else if (impls.length) found.several = impls.map(x => x.type.name);
+    };
+
+    const calls = await fieldCalls({ file, type }, names);
+    const score = c => (names.includes(c.called) ? 2 : /(Api|API|Controller)$/.test(c.ref.type.name) ? 1 : 0);
+    const top = Math.max(0, ...calls.map(score));
+    const best = [...new Map(calls.filter(c => score(c) === top).map(c => [idOf(c.ref), c.ref])).values()];
+    if (best.length === 1) await pair(best[0], 'calls');
+    else if (best.length) found.several = best.map(r => r.type.name);
+
+    for (const b of beans) {
+      if (found.controller) break;
+      const ref = b.cls ? await byFullName(b.cls.split('$')[0], path) : await onlyClass(b.name.charAt(0).toUpperCase() + b.name.slice(1));
+      if (ref && hasMethod(ref, names)) await pair(ref, 'route');
+    }
+
+    const stem = type.name.replace(/(RestEndpoint|Endpoint|RestResource|Resource|Rest)$/, '');
+    if (stem !== type.name && stem) {
+      for (const n of [`${stem}Controller`, `${stem}ApiController`, `${stem}ControllerImpl`, `${stem}ApiImpl`]) {
+        const ref = found.controller ? null : await onlyClass(n);
+        if (ref && isConcrete(ref.type) && hasMethod(ref, names)) await pair(ref, 'name');
+      }
+      const api = found.api ? null : await onlyClass(`${stem}Api`);
+      if (api && api.type.kind === 'interface' && hasMethod(api, names)) set('api', api, 'name');
+    }
+    if (found.controller) found.several = [];
+    const plain = x => x && { path: x.path, cls: x.cls, how: x.how };
+    return { api: plain(found.api), controller: plain(found.controller), several: found.several };
+  }
+
   // Rows of several files. A mapping on an interface or abstract class is dropped when a class in
   // these files implements it: that class has the row.
   function merge(results) {
@@ -278,7 +401,7 @@ function createMapper({ files, read }) {
     });
   }
 
-  return { rowsOf, merge, componentsOf };
+  return { rowsOf, merge, componentsOf, behindEndpoint };
 }
 
 const api = { createMapper };

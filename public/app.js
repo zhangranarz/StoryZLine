@@ -441,10 +441,11 @@ const parts = [
     { key: 'route', title: 'Endpoint File', label: 'Route', placeholder: 'portfolio-routes', extension: '.xml', repeat: true, pathPlaceholder: 'src/main/resources/routes' },
     { key: 'routeRef', title: 'Reference File', label: 'Reference Route', placeholder: 'base-routes', extension: '.xml', repeat: true, pathPlaceholder: 'src/main/resources/routes/base' },
   ], { ownPath: true }),
+  // Each has its own Path: the interface and the class implementing it can be in different folders.
   new Part('apictl', 'APIController', [
-    { key: 'api', title: 'API File', label: 'API', placeholder: 'CustomerPortfolioApi' },
-    { key: 'controller', title: 'Controller File', label: 'Controller', placeholder: 'CustomerPortfolioController' },
-  ]),
+    { key: 'api', title: 'API File', label: 'API', placeholder: 'CustomerPortfolioApi', pathPlaceholder: 'src/main/java/…' },
+    { key: 'controller', title: 'Controller File', label: 'Controller', placeholder: 'CustomerPortfolioController', pathPlaceholder: 'src/main/java/…' },
+  ], { ownPath: true }),
   new Part('command', 'Command', [{ key: 'command', title: 'File', label: 'Command', placeholder: 'CustomerPortfolioCommand' }]),
   // The Repository tab: which repository to scan (no files; Path is an optional folder).
   new Part('repoScan', 'Repository', [], { container: $('repo-box') }),
@@ -616,7 +617,7 @@ async function listFiles({ project, repo, ref = '', folder = '' }, conn, onPage 
   return { files, capped: files.length >= MAX_REPO_FILES };
 }
 
-// Finds classes anywhere in a repository: { find (see Loc.javaFinder), complete }. The file list is
+// Finds classes anywhere in a repository: { files, find (see Loc.javaFinder), complete }. The file list is
 // fetched once and kept until that repository is scanned again; complete is false when it is cut
 // off or could not be fetched.
 const finders = new Map();
@@ -625,8 +626,8 @@ function classFinder(where, conn) {
   const key = finderKey(conn, where.project, where.repo, where.ref);
   if (!finders.has(key)) {
     finders.set(key, listFiles({ ...where, folder: '' }, conn)
-      .then(r => ({ find: Loc.javaFinder(r.files), complete: !r.capped }))
-      .catch(() => { finders.delete(key); return { find: () => null, complete: false }; }));
+      .then(r => ({ files: r.files, find: Loc.javaFinder(r.files), complete: !r.capped }))
+      .catch(() => { finders.delete(key); return { files: [], find: () => null, complete: false }; }));
   }
   return finders.get(key);
 }
@@ -662,7 +663,7 @@ $('repo-form').addEventListener('submit', async e => {
   repoScan = { project, repo, folder, files, cfg, open: new Set() };
   // A fresh list for class lookups: this one when it is the whole repository, else fetched when needed.
   for (const k of finders.keys()) if (k.startsWith(finderKey(conn, project, repo, ''))) finders.delete(k);
-  if (!folder) finders.set(finderKey(conn, project, repo, ''), Promise.resolve({ find: Loc.javaFinder(files), complete: !capped }));
+  if (!folder) finders.set(finderKey(conn, project, repo, ''), Promise.resolve({ files, find: Loc.javaFinder(files), complete: !capped }));
   setRepoStatus(`Scanned ${where}: ${files.length} file${files.length === 1 ? '' : 's'}${capped ? ` (stopped at ${MAX_REPO_FILES}; scan a folder with Path)` : ''}.`, capped);
   $('repo-subs').hidden = false;
   showRepoSub(store.get('repoSub') || 'folders');
@@ -1503,6 +1504,83 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   };
 }
 
+// ---- The APIController box, filled in from the Endpoint during Pull ----
+
+const apictlRows = () => parts.find(p => p.key === 'apictl').files;
+// What the tool filled in last, and for which Endpoint and API: { for, api, controller } with the two
+// files as "path/name". A value still the same may be replaced; anything else was typed by the user.
+const rowText = f => (f.name.value.trim() ? `${f.path.value.trim()}/${f.name.value.trim()}` : '');
+const apictlFor = () => JSON.stringify([parts.find(p => p.key === 'endpoint').files[0].url.value.trim(), $('api').value.trim()]);
+
+// Before Pull: takes out the files filled in for another Endpoint or API.
+function clearOldApictl() {
+  const last = store.json('autoApictl');
+  if (!last || last.for === apictlFor()) return;
+  store.remove('autoApictl');
+  const old = apictlRows().filter(f => last[f.key] && rowText(f) === last[f.key]);
+  for (const f of old) f.name.value = '';
+  if (old.length) refreshApictl(old);
+}
+
+// Rebuilds the URLs of the changed rows; a URL pasted or edited in the other row stays.
+function refreshApictl(changed) {
+  const keep = apictlRows().filter(f => !changed.includes(f)).map(f => [f, f.url.value]);
+  parts.find(p => p.key === 'apictl').refresh();
+  for (const [f, url] of keep) f.url.value = url;
+}
+
+// After the Endpoint and Route files are pulled: the empty API and Controller Files, found from the
+// Endpoint's code (Mappings.behindEndpoint), filled in and pulled into `results`. Returns a line of HTML, or ''.
+async function addApiController(results, apiPath, conn) {
+  const endpoint = results.find(r => r.key === 'endpoint' && r.content != null && r.loc);
+  const empty = apictlRows().filter(f => !f.name.value.trim() && !f.url.value.trim());
+  if (!endpoint || !empty.length) return '';
+  const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, endpointRows: endpointRowsOf(endpoint), apiPath }).rows.map(r => r.endpoint.name))];
+  if (!names.length || !apiPath) return '';
+  // One box, one repository: a file typed in from another one stays alone.
+  const box = parts.find(p => p.key === 'apictl');
+  const { project, repo, ref } = endpoint.loc;
+  if (empty.length < apictlRows().length && (box.$('project').value.trim() !== project || box.$('repo').value.trim() !== repo)) return '';
+
+  // The beans the methods' routes call with such a method, e.g. bean:paymentController?method=processSubmitApi.
+  const routes = results.filter(r => (r.key === 'route' || r.key === 'routeRef') && r.content != null);
+  const defs = new Map(Camel.resolveBeans(routes.flatMap(f => Camel.beanDefs(f.content).map(d => ({ ...d, file: f.loc.path })))).map(d => [d.id, d.cls]));
+  const beans = [];
+  const walk = list => { for (const s of list) { const b = Camel.beanRef(s); if (b && names.includes(b.method)) beans.push({ name: b.name || '', cls: b.cls || defs.get(b.name) || '' }); walk(s.children); } };
+  for (const f of routes) for (const r of Camel.parseRoutes(f.content)) walk(r.steps);
+
+  const cfg = { ...conn, project, repo, branch: ref };
+  const { files, complete } = await classFinder(endpoint.loc, conn);
+  const mapper = Mappings.createMapper({
+    files: files.filter(p => !Loc.isTestFile(p)),
+    read: async p => (p === endpoint.loc.path ? endpoint.content : (await fetchFile({ key: 'x', label: 'Java', url: p }, cfg, conn)).content ?? null),
+  });
+  const found = await mapper.behindEndpoint(endpoint.loc.path, names, beans.filter(b => b.name || b.cls));
+  const HOW = { calls: 'from the Endpoint\'s calls', route: 'from the bean in its route', name: 'by name only: check it' };
+  const filled = [];
+  for (const f of empty) {
+    const hit = found[f.key];
+    if (!hit) continue;
+    const segs = hit.path.split('/');
+    f.name.value = segs.pop().replace(/\.java$/i, '');
+    f.path.value = segs.join('/');
+    f.ext.value = '.java';
+    f.extSelect.value = '.java';
+    f.ext.hidden = true;
+    filled.push({ f, hit });
+  }
+  const several = !found.controller && found.several.length ? ` More than one class fits, so none was chosen: ${found.several.map(x => `<code>${esc(x)}</code>`).join(', ')}.` : '';
+  if (!filled.length) {
+    return `APIController: no API or Controller file found for ${esc(names.join(', '))}().${several || (complete ? ' Fill them in if there are any.' : ' The file list of the repository could not be read completely.')}`;
+  }
+  box.$('project').value = project;
+  box.$('repo').value = repo;
+  refreshApictl(filled.map(x => x.f));
+  store.set('autoApictl', JSON.stringify({ for: apictlFor(), ...(store.json('autoApictl') || {}), ...Object.fromEntries(filled.map(({ f }) => [f.key, rowText(f)])) }));
+  results.push(...await Promise.all(filled.map(({ f, hit }) => fetchFile({ key: f.key, label: f.label, url: hit.path, part: box }, cfg, conn))));
+  return `APIController: ${filled.map(({ f }) => f.title).join(' and ')} filled in and pulled: ${filled.map(({ hit }) => `<code>${esc(hit.path.split('/').pop())}</code> (${HOW[hit.how]})`).join(', ')}.${several}`;
+}
+
 const routeBoxEmpty = () => parts.find(p => p.key === 'route').files.filter(f => f.key === 'route').every(f => !f.name.value.trim());
 
 // After an Endpoint is found: its route files into the Route box, and a line saying what happened.
@@ -1539,7 +1617,7 @@ function showFindResult(html, bad = false) {
   // The gist of a part: its first sentence or clause ("Found /x (GET)", "Route: 4 Endpoint Files filled in …").
   const gist = text => {
     const t = text.replace(/\s+/g, ' ').trim();
-    const m = t.match(/^((?:Route|Reference):\s*)?(.*?)(?::\s|;\s|\.(?:\s|$)|$)/);
+    const m = t.match(/^((?:Route|Reference|APIController):\s*)?(.*?)(?::\s|;\s|\.(?:\s|$)|$)/);
     return ((m[1] || '') + m[2]).replace(/, the .*$/, '').slice(0, 140);
   };
   const blocks = [...body.childNodes].filter(n => !(n.nodeType === 1 && n.classList.contains('find-route')));
@@ -1643,23 +1721,26 @@ $('form').addEventListener('submit', async e => {
   }
   // An API but no Endpoint File: look it up in the Endpoint index first (stops if not one clear file).
   const epBox = parts.find(p => p.key === 'endpoint');
+  let said = false;  // this Pull has shown a message: what comes later is added to it
   if ($('api').value.trim() && !epBox.files[0].name.value.trim()) {
     if (!findEndpoint(true)) {
       setStatus('No Endpoint File: see the Endpoint search under API.', true);
       return;
     }
+    said = true;
   } else if ($('api').value.trim() && routeBoxEmpty()) {
     // An Endpoint File but no Route Endpoint File: the API's Endpoint method(s) from the index, then their routes.
     const hits = epIndexes($('conn-url').value).flatMap(ix => Java.searchIndex(ix.rows, $('api').value).map(m => ({ ...m, project: ix.project, repo: ix.repo })));
     const best = hits.filter(m => m.match === (hits.find(h => h.match === 'exact') ? 'exact' : 'suffix'));
     if (best.length) {
       const routes = applyRoutes(best.map(m => m.method), best[0].project, best[0].repo);
-      if (routes) showFindResult(routes);
+      if (routes) { showFindResult(routes); said = true; }
     }
   }
+  clearOldApictl();
   const chosen = parts.flatMap(p => p.fileUrls()).filter(c => c.part.key !== 'repoScan');
   if (!chosen.length) {
-    setStatus('Fill in the Endpoint File (and the API and Controller Files).', true);
+    setStatus('Fill in the API, or the Endpoint File.', true);
     $('files-section').open = true;
     parts[0].files[0].name.focus();
     return;
@@ -1709,9 +1790,10 @@ $('form').addEventListener('submit', async e => {
     // (from "…_method"), their direct:/seda:/vm: calls followed through the pulled files and the
     // Routes index; each route file reached that is not pulled yet is added as a Reference File and pulled.
     const refNote = await addCalledRouteFiles(results, apiPath, conn);
-    if (refNote) {
-      showFindResult(refNote.html, refNote.bad);
-    }
+    setStatus('Looking for the API and Controller files…');
+    const ctlNote = await addApiController(results, apiPath, conn);
+    const notes = [refNote && refNote.html, ctlNote].filter(Boolean).map(h => `<div class="find-route">${h}</div>`).join('');
+    if (notes) showFindResult((said ? $('find-ep-result').querySelector('.find-body').innerHTML : '') + notes, !!(refNote && refNote.bad));
 
     // Second round: the Command classes named by the Controller methods' @CommandHandler, in the
     // Controller's project and repository, folder = Controller folder - last "api" + processing/impl.

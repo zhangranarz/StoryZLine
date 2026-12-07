@@ -1502,3 +1502,38 @@ test('beans: class from a parent or behind an alias, in other files too, and pro
   // A Camel step is not a definition.
   assert.deepStrictEqual(Camel.beanDefs('<route><from uri="direct:a"/><bean ref="x" method="m" id="step"/></route>'), []);
 });
+
+test('the API and Controller behind an Endpoint: by its calls, its route, or the names', async () => {
+  const E = (body, name = 'PayEndpoint') => `package e;\nimport s.*;\npublic class ${name} {\n${body}\n}`;
+  const run = async (files, names = ['submit'], beans = []) => {
+    const read = [];
+    const mapper = createMapper({ files: Object.keys(files), read: async p => { read.push(p); return files[p]; } });
+    const r = await mapper.behindEndpoint('e/PayEndpoint.java', names, beans);
+    const one = x => (x ? `${x.path} ${x.how}` : '-');
+    return [one(r.api), one(r.controller), r.several.join()];
+  };
+  const api = { 's/PayApi.java': 'package s;\npublic interface PayApi { R submit(Q q); }' };
+  const ctl = { 'c/PayController.java': 'package c;\nimport s.PayApi;\npublic class PayController implements PayApi { public R submit(Q q) { return null; } }' };
+  const ep = { 'e/PayEndpoint.java': E('  private final PayApi payApi;\n  @Autowired(required = true) private Mapper<A, B> mapper;\n  R submit(Q q) { log.info("payApi.x()"); return ok(q); }\n  private R ok(Q q) { return mapper.map(this.payApi.submit(q)); }') };
+  // An interface field (called through a helper method), and the class implementing it in another folder.
+  assert.deepStrictEqual(await run({ ...ep, ...api, ...ctl }), ['s/PayApi.java calls', 'c/PayController.java calls', '']);
+  // The same method name wins over other services; a field the method does not call does not count.
+  const audit = { 's/AuditApi.java': 'package s;\npublic interface AuditApi { void write(); void submit(); }' };
+  assert.deepStrictEqual(await run({ 'e/PayEndpoint.java': E('  AuditApi audit; PayApi payApi;\n  R submit(Q q) { audit.write(); return payApi.submit(q); }'), ...api, ...ctl, ...audit }), ['s/PayApi.java calls', 'c/PayController.java calls', '']);
+  // A class field: that is the Controller, its interface the API.
+  assert.deepStrictEqual(await run({ 'e/PayEndpoint.java': E('  c.PayController x;\n  PayController ctl;\n  R submit(Q q) { return ctl.submit(q); }').replace('s.*', 'c.PayController'), ...api, ...ctl }), ['s/PayApi.java calls', 'c/PayController.java calls', '']);
+  // Two classes implement it: the one named Controller, else none.
+  const impl = n => ({ [`c/${n}.java`]: `package c;\nimport s.PayApi;\npublic class ${n} implements PayApi { public R submit(Q q) { return null; } }` });
+  assert.deepStrictEqual(await run({ ...ep, ...api, ...ctl, ...impl('PayMock') }), ['s/PayApi.java calls', 'c/PayController.java calls', '']);
+  assert.deepStrictEqual(await run({ ...ep, ...api, ...impl('PayA'), ...impl('PayB') }), ['s/PayApi.java calls', '-', 'PayA,PayB']);
+  // Two services fit equally well: no choice.
+  assert.deepStrictEqual(await run({ 'e/PayEndpoint.java': E('  AuditApi a; PayApi b;\n  R submit(Q q) { a.submit(); return b.submit(q); }'), ...api, ...audit }), ['s/PayApi.java name', '-', 'AuditApi,PayApi']);
+  // Nothing called (the Endpoint only starts a route): the route's bean, by class or by name.
+  const sends = { 'e/PayEndpoint.java': E('  ProducerTemplate camel;\n  R submit(Q q) { return camel.requestBody("direct:x_submit", q); }', 'PayEndpoint') };
+  const odd = { 'c/MoneyDesk.java': 'package c;\nimport s.PayApi;\npublic class MoneyDesk implements PayApi { public R submit(Q q) { return null; } }' };
+  assert.deepStrictEqual(await run({ ...sends, ...api, ...odd }, ['submit'], [{ name: 'desk', cls: 'c.MoneyDesk' }]), ['s/PayApi.java route', 'c/MoneyDesk.java route', '']);
+  assert.deepStrictEqual(await run({ ...sends, ...api, ...odd }, ['submit'], [{ name: 'moneyDesk' }]), ['s/PayApi.java route', 'c/MoneyDesk.java route', '']);
+  // Last: the names, only with a method of that name.
+  assert.deepStrictEqual(await run({ ...sends, ...api, ...ctl }), ['s/PayApi.java name', 'c/PayController.java name', '']);
+  assert.deepStrictEqual(await run({ ...sends, ...api, ...ctl }, ['other']), ['-', '-', '']);
+});
