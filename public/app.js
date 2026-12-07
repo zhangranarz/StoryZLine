@@ -1284,17 +1284,19 @@ function componentList(prefix, folders, oldFolders = '') {
 const processorList = componentList('pm', 'processor, processors', 'processor');
 const utilList = componentList('um', 'util, utils');
 
-// Under Util: the folders with …Processor.java files that are in neither list, known from the file
-// names alone. A click adds the folder to Util and reads it.
+// Under Util: the folders with …Processor.java and …Util(s).java files that are in neither list, known
+// from the file names alone. A click adds the folder to Util and reads it.
 const MAX_SUGGESTED = 10;
 function suggestFolders() {
   const entries = [...folderNames($('pm-folder').value), ...folderNames($('um-folder').value)];
-  const found = repoScan ? Loc.processorFolders(repoScan.files, entries) : [];
+  const found = repoScan ? Loc.helperFolders(repoScan.files, entries) : [];
   const total = found.reduce((n, x) => n + x.count, 0);
+  const kinds = [...new Set(found.flatMap(x => x.kinds))].sort();
+  const named = kinds.map(k => k.replace('*', '…')).join(' or ');
   $('um-more').hidden = !found.length;
-  $('um-more').innerHTML = !found.length ? '' : `${total} more file${total === 1 ? '' : 's'} named …Processor.java in other folders. Add: ` +
+  $('um-more').innerHTML = !found.length ? '' : `${total} more file${total === 1 ? '' : 's'} named ${named} in other folders. Add: ` +
     found.slice(0, MAX_SUGGESTED).map(x => `<button type="button" data-folder="${esc(x.entry)}" title="Adds ${esc(x.entry)}">+ ${esc(x.name)} (${x.count})</button>`).join('') +
-    (found.length > 1 ? `<button type="button" data-folder="*Processor.java" title="Every file named …Processor.java, in any folder">+ all${found.length > MAX_SUGGESTED ? ` (${found.length} folders)` : ''}</button>` : '');
+    (found.length > 1 ? `<button type="button" data-folder="${kinds.join(', ')}" title="Every file named ${named}, in any folder">+ all${found.length > MAX_SUGGESTED ? ` (${found.length} folders)` : ''}</button>` : '');
 }
 $('um-more').addEventListener('click', e => {
   const b = e.target.closest('[data-folder]');

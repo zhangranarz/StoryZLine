@@ -1546,7 +1546,7 @@ test('pathRank: longer paths first, then fixed text before variables, whatever t
 });
 
 test('folder boxes: names, *, folders in a row, file names; and folders with processors not covered', () => {
-  const { filesInFolders, processorFolders } = require('../public/shared/location');
+  const { filesInFolders, helperFolders } = require('../public/shared/location');
   const files = [
     'a/com/remittance/SendProcessor.java', 'a/com/remittance/v2/SendProcessor.java', 'a/com/remittance/impl/FeeProcessor.java', 'a/com/remittance/Rates.java',
     'a/com/remitOut/OutProcessor.java', 'a/com/fx/QuoteProcessor.java', 'a/com/util/MaskProcessor.java', 'a/com/processor/V1/PayProcessor.java',
@@ -1564,10 +1564,17 @@ test('folder boxes: names, *, folders in a row, file names; and folders with pro
   assert.deepStrictEqual(names(['*Processor.java']).length, 9);
   assert.deepStrictEqual(names(['util', 'Rates.java']), ['util/MaskProcessor.java', 'remittance/Rates.java']);
   assert.deepStrictEqual(filesInFolders(files, ['*Processor.java'], '.xml'), []);
-  assert.deepStrictEqual(processorFolders(files, ['processor', 'util']), [
-    { name: 'remittance', count: 3, entry: 'remittance' }, { name: 'fx', count: 1, entry: 'fx' }, { name: 'remitOut', count: 1, entry: 'remitOut' }]);
+  assert.deepStrictEqual(helperFolders(files, ['processor', 'util']), [
+    { name: 'remittance', count: 3, kinds: ['*Processor.java'], entry: 'remittance' }, { name: 'fx', count: 1, kinds: ['*Processor.java'], entry: 'fx' },
+    { name: 'remitOut', count: 1, kinds: ['*Processor.java'], entry: 'remitOut' }]);
   // A folder of mostly other files: only its processors.
   const broad = ['b/base/OneProcessor.java', ...Array.from({ length: 12 }, (_, i) => `b/base/x/H${i}.java`)];
-  assert.deepStrictEqual(processorFolders(broad, []), [{ name: 'base', count: 1, entry: 'base/*Processor.java' }]);
-  assert.deepStrictEqual(processorFolders(files, ['processor', 'util', 'remit*', 'fx']), []);
+  assert.deepStrictEqual(helperFolders(broad, []), [{ name: 'base', count: 1, kinds: ['*Processor.java'], entry: 'base/*Processor.java' }]);
+  // Names ending in Util or Utils count too, not those that only contain it.
+  const utils = ['b/fee/FeeUtil.java', 'b/fee/v1/DateUtils.java', 'b/fee/UtilityBill.java', 'b/src/test/java/fee/TestUtil.java'];
+  assert.deepStrictEqual(helperFolders(utils, []), [{ name: 'fee', count: 2, kinds: ['*Util.java', '*Utils.java'], entry: 'fee' }]);
+  const mixed = [...broad, 'b/base/OneUtil.java'];
+  assert.strictEqual(helperFolders(mixed, [])[0].entry, 'base/*Processor.java, base/*Util.java');
+  assert.strictEqual(helperFolders(mixed, ['base/*Processor.java'])[0].entry, 'base/*Util.java');
+  assert.deepStrictEqual(helperFolders(files, ['processor', 'util', 'remit*', 'fx']), []);
 });

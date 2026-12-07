@@ -199,18 +199,24 @@
     return [...new Set(entries.flatMap(e => files.filter(folderTest(e))))];
   }
 
-  // Folders with files named …Processor.java that none of the entries cover: [{ name, count, entry }],
+  // Folders with files named …Processor.java, …Util.java or …Utils.java that none of the entries cover:
+  // [{ name, count, kinds, entry }], kinds being the file name patterns found there ("*Util.java"),
   // most files first. A version or "impl" folder counts for the one above it (remittance/v2 -> remittance).
-  // entry: what to add to the box: the folder, or only its processors when it holds mostly other files.
-  function processorFolders(paths, entries) {
+  // entry: what to add to the box: the folder, or only its files of these kinds when it holds mostly others.
+  const HELPER_FILE = /(Processor|Utils?)\.java$/;
+  function helperFolders(paths, entries) {
     const tests = entries.map(folderTest);
-    const count = new Map();
+    const found = new Map();
     for (const p of paths) {
-      if (!/Processor\.java$/.test(p) || isTestFile(p) || tests.some(t => t(p))) continue;
+      const kind = HELPER_FILE.exec(p);
+      if (!kind || isTestFile(p) || tests.some(t => t(p))) continue;
       const folders = p.split('/').slice(0, -1);
       while (folders.length > 1 && /^(v?\d[\d._]*|impl)$/i.test(folders[folders.length - 1])) folders.pop();
       const name = folders.pop();
-      if (name) count.set(name, (count.get(name) || 0) + 1);
+      if (!name) continue;
+      if (!found.has(name)) found.set(name, { name, count: 0, kinds: new Set() });
+      found.get(name).count++;
+      found.get(name).kinds.add(`*${kind[0]}`);
     }
     const all = new Map();  // every Java file under a folder, at any depth
     for (const p of paths) {
@@ -218,7 +224,10 @@
       for (const f of new Set(p.toLowerCase().split('/').slice(0, -1))) all.set(f, (all.get(f) || 0) + 1);
     }
     const broad = (name, n) => { const total = all.get(name.toLowerCase()); return total > 10 && total > 5 * n; };
-    return [...count].map(([name, n]) => ({ name, count: n, entry: broad(name, n) ? `${name}/*Processor.java` : name })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return [...found.values()].map(({ name, count, kinds: set }) => {
+      const kinds = [...set].sort();
+      return { name, count, kinds, entry: broad(name, count) ? kinds.map(k => `${name}/${k}`).join(', ') : name };
+    }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }
 
   // A file of the tests (src/test/...), not of the application.
@@ -355,7 +364,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, processorFolders, isTestFile,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, javaFinder, fileListUrl, parseFileList, filesInFolders, helperFolders, isTestFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;
