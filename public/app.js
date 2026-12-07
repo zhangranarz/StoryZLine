@@ -682,7 +682,8 @@ $('repo-form').addEventListener('submit', async e => {
   drawRepoTree();
   mapEndpoints();
   mapRoutes();
-  mapProcessors();
+  processorList.map();
+  utilList.map();
 });
 
 // ---- Repository tab: the Path -> Endpoint mappings of the Java files under an "endpoint" folder ----
@@ -886,22 +887,36 @@ function saveBmIndex(scan, rows) {
 }
 const bmIndexes = baseUrl => savedIndexes('storyzline.' + bmIndexKey(baseUrl, '', '').slice(0, -1));
 
-// The Processor list, saved the same way (Components index): the Route flow looks a bean name up
+// The Processor and Util lists, saved the same way (Components index): the Route flow looks a bean name up
 // here when no pulled XML file defines it, and a class whose Java file is not where its XML says.
 // name is null for a class without @Component; all: false/missing = saved before those were kept.
-const pmIndexKey = (baseUrl, project, repo) => 'pm' + epIndexKey(baseUrl, project, repo).slice(2);
-function savePmIndex(scan, rows) {
+const componentIndexKey = (prefix, baseUrl, project, repo) => prefix + epIndexKey(baseUrl, project, repo).slice(2);
+function saveComponentIndex(prefix, scan, rows) {
   const data = { project: scan.project, repo: scan.repo, scanned: scan.folder, at: Date.now(),
     all: true,
     rows: rows.filter(r => r.cls).map(r => ({ name: r.component ? r.component.name : null, explicit: !!r.component && r.component.explicit, annotation: r.component ? r.component.annotation : null, cls: r.pkg ? `${r.pkg}.${r.cls}` : r.cls, file: r.file, line: r.line })) };
-  return saveIndex(pmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), data);
+  return saveIndex(componentIndexKey(prefix, scan.cfg.baseUrl, scan.project, scan.repo), data);
 }
-const pmIndexes = baseUrl => savedIndexes('storyzline.' + pmIndexKey(baseUrl, '', '').slice(0, -1));
+
+// The Processor and Util lists of each repository as one: a class that is in both counts once, as
+// Processor. Each row has list: 'Processor' or 'Util'. all: both lists are there, of this version.
+function allComponentIndexes(baseUrl) {
+  const of = prefix => savedIndexes('storyzline.' + componentIndexKey(prefix, baseUrl, '', '').slice(0, -1));
+  const utils = of('um');
+  const pairs = of('pm').map(p => [p, utils.find(u => u.project === p.project && u.repo === p.repo)]);
+  for (const u of utils) if (!pairs.some(p => p[1] === u)) pairs.push([null, u]);
+  return pairs.map(([p, u]) => {
+    const rows = new Map();
+    for (const [ix, list] of [[p, 'Processor'], [u, 'Util']]) for (const r of ix ? ix.rows : []) if (!rows.has(r.file + '#' + r.cls)) rows.set(r.file + '#' + r.cls, { ...r, list });
+    const { project, repo } = p || u;
+    return { project, repo, all: !!(p && p.all && u), rows: [...rows.values()] };
+  });
+}
 
 // The Components indexes of this Bitbucket URL, the Route file's repository first.
 function componentIndexes(routeFile) {
   const host = view.routeFiles[routeFile];
-  const ixs = pmIndexes($('conn-url').value);
+  const ixs = allComponentIndexes($('conn-url').value);
   const mine = host && host.loc ? ixs.filter(x => x.project === host.loc.project && x.repo === host.loc.repo) : [];
   return [...mine, ...ixs.filter(x => !mine.includes(x))];
 }
@@ -921,7 +936,7 @@ function classNameDef(name, routeFile, line) {
   const hit = searchComponents(routeFile, rows => Java.findClassForBean(rows, name));
   if (!hit) return null;
   if (hit.several) return { several: hit.several.map(r => r.cls) };
-  return { id: name, cls: hit.row.cls, file: routeFile, line, component: true, byName: true, javaFile: hit.row.file, project: hit.project, repo: hit.repo };
+  return { id: name, cls: hit.row.cls, file: routeFile, line, component: true, byName: true, list: hit.row.list, javaFile: hit.row.file, project: hit.project, repo: hit.repo };
 }
 
 // A bean name as a @Component from the Components index: the Route file's repository first.
@@ -929,7 +944,7 @@ function componentDef(name, routeFile, line) {
   if (!name) return null;
   for (const ix of componentIndexes(routeFile)) {
     const c = ix.rows.find(r => r.name === name);
-    if (c) return { id: name, cls: c.cls, file: routeFile, line, component: true, annotation: c.annotation || 'Component', javaFile: c.file, project: ix.project, repo: ix.repo };
+    if (c) return { id: name, cls: c.cls, file: routeFile, line, component: true, annotation: c.annotation || 'Component', list: c.list, javaFile: c.file, project: ix.project, repo: ix.repo };
   }
   return null;
 }
@@ -1153,115 +1168,124 @@ function drawRouteTable(scan) {
 
 let bmRows = [];
 
-// ---- Repository › Beans › Processor: package and @Component of the Java files under a "processor" folder ----
+// ---- Repository › Components › Processor and Util: the components and classes of the Java files under
+// folders of some names. One list each, with the same rules. ----
 
-let pmRows = [];
-let pmRun = 0;
-// The old default "processor" alone moves to both names.
-const PM_FOLDERS = 'processor, processors';
-$('pm-folder').value = !store.get('pmFolder') || store.get('pmFolder') === 'processor' ? PM_FOLDERS : store.get('pmFolder');
-$('pm-folder').addEventListener('input', () => store.set('pmFolder', $('pm-folder').value.trim()));
-$('pm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapProcessors(); } });
-mapButton('pm', () => mapProcessors());
+// prefix: of the element ids and the saved index; folders: the default names; oldFolders: an earlier
+// default, which moves to the new one. Returns { rows, map } (map: reads the files and draws the list).
+function componentList(prefix, folders, oldFolders = '') {
+  const self = { rows: [], map };
+  let current = 0;
+  const key = prefix + 'Folder';
+  $(prefix + '-folder').value = !store.get(key) || store.get(key) === oldFolders ? folders : store.get(key);
+  $(prefix + '-folder').addEventListener('input', () => store.set(key, $(prefix + '-folder').value.trim()));
+  $(prefix + '-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); map(); } });
+  mapButton(prefix, () => map());
 
-async function mapProcessors() {
-  if (!repoScan) return;
-  const scan = repoScan;
-  const run = ++pmRun;
-  const folder = $('pm-folder').value.trim() || PM_FOLDERS;
-  // The folders and every folder under them; test files only when the scan is of a test folder.
-  const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.java');
-  const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
-  const tests = everything.length - all.length;
-  const list = all.slice(0, MAX_LIST_FILES);
-  $('pm-copy').hidden = true;
-  $('pm-table').hidden = true;
-  $('pm-state').textContent = 'reading…';
-  $('pm-state').className = 'state';
-  pmRows = [];
-  const note = (text, bad = false) => { $('pm-note').textContent = text; $('pm-note').className = 'note' + (bad ? ' error' : ''); $('pm-note').hidden = !text; };
-  if (!list.length) {
-    $('pm-state').textContent = '';
-    note(`No .java file is under a folder named ${quoteNames(folder)} here${tests ? ` (except ${tests} under src/test)` : ''}. Change the folder name (several: separate with commas) and click Map processors.`);
-    return;
+  async function map() {
+    if (!repoScan) return;
+    const scan = repoScan;
+    const run = ++current;
+    const folder = $(prefix + '-folder').value.trim() || folders;
+    // The folders and every folder under them; test files only when the scan is of a test folder.
+    const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.java');
+    const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
+    const tests = everything.length - all.length;
+    const list = all.slice(0, MAX_LIST_FILES);
+    $(prefix + '-copy').hidden = true;
+    $(prefix + '-table').hidden = true;
+    $(prefix + '-state').textContent = 'reading…';
+    $(prefix + '-state').className = 'state';
+    self.rows = [];
+    const note = (text, bad = false) => { $(prefix + '-note').textContent = text; $(prefix + '-note').className = 'note' + (bad ? ' error' : ''); $(prefix + '-note').hidden = !text; };
+    if (!list.length) {
+      $(prefix + '-state').textContent = '';
+      note(`No .java file is under a folder named ${quoteNames(folder)} here${tests ? ` (except ${tests} under src/test)` : ''}. Change the folder name (several: separate with commas) and click ${$(prefix + '-go').textContent}.`);
+      saveComponentIndex(prefix, scan, []);
+      return;
+    }
+    note('');
+    const conn = connection();
+    const failed = [];
+    let filesRead = 0;
+    // The mapper also reads files these refer to: constants with names, and parent classes.
+    const mapper = Mappings.createMapper({
+      files: scan.files,
+      read: async file => {
+        if (run !== current) return null;
+        const res = await readScanned(scan, file, conn);
+        if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
+        return res.error ? null : res.content;
+      },
+    });
+    const stopped = await readList(prefix, list, () => run === current, failed, async file => {
+      const found = await mapper.componentsOf(file);
+      if (run !== current || !found) return;
+      filesRead++;
+      let browse = '';
+      try { browse = Loc.resolveLocation(file, scan.cfg).browseUrl; } catch { /* no link */ }
+      for (const c of found) self.rows.push({ ...c, browse });
+    });
+    if (run !== current) return;
+    const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    // As in Bean: by Component (like Bean Id); then Processors without one; other classes last.
+    self.rows.sort((a, b) => (!a.component - !b.component) || byText(a.component ? a.component.name : '', b.component ? b.component.name : '') || (!a.processor - !b.processor) || byText(a.file, b.file));
+    // The same component name on two classes: Spring would refuse to start.
+    const count = new Map();
+    for (const r of self.rows) if (r.component) count.set(r.component.name, (count.get(r.component.name) || 0) + 1);
+    for (const r of self.rows) {
+      r.dup = !!r.component && count.get(r.component.name) > 1;
+      r.fqcn = r.cls ? (r.pkg ? `${r.pkg}.${r.cls}` : r.cls) : '';
+    }
+    const cloud = Loc.isCloud(scan.cfg);
+    const at = (r, line) => `${esc(r.browse)}${line ? (cloud ? '#lines-' : '#') + line : ''}`;
+    // Columns as in Bean, without Defined in: Component (like Bean Id), Class, File path (its folder), Java file.
+    $(prefix + '-table').querySelector('tbody').innerHTML = self.rows.map(r => `
+      <tr>
+        <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.component.annotation !== 'Component' ? ` <small>@${esc(r.component.annotation)}</small>` : ''}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none" title="No @Component, @Service, @Named or similar on this class">N/A</span>'}</td>
+        <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
+        <td><code class="file-path">${esc(r.file.split('/').slice(0, -1).join('/')) || '/'}</code></td>
+        <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
+      </tr>`).join('');
+    const saved = saveComponentIndex(prefix, scan, self.rows);
+    $(prefix + '-table').hidden = !self.rows.length;
+    $(prefix + '-copy').hidden = !self.rows.length;
+    // Bean Java files not in the repository may be found in this list: draw the Bean list again.
+    if (bmDone && repoScan === scan) drawBeanTable(scan);
+    const components = self.rows.filter(r => r.component).length;
+    const processors = self.rows.filter(r => r.processor).length;
+    $(prefix + '-state').textContent = `${filesRead} file${filesRead === 1 ? '' : 's'}, ${components} component${components === 1 ? '' : 's'}, ${processors} Processor${processors === 1 ? '' : 's'}`;
+    $(prefix + '-state').className = 'state' + (self.rows.length ? ' ok' : '');
+    const unknown = self.rows.filter(r => r.component && r.component.name.includes('${')).length;
+    const dups = new Set(self.rows.filter(r => r.dup).map(r => r.component.name)).size;
+    note([
+      listNote.unsaved(saved),
+      listNote.incomplete(all, list, stopped),
+      dups ? `${dups} component name${dups === 1 ? ' is' : 's are'} used by more than one class (marked).` : '',
+      unknown ? `${unknown} component name${unknown === 1 ? ' is' : 's are'} in a constant that is not in the scanned files.` : '',
+      tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
+      listNote.failed(failed),
+    ].filter(Boolean).join(' '), failed.length > 0);
   }
-  note('');
-  const conn = connection();
-  const failed = [];
-  let filesRead = 0;
-  // The mapper also reads files these refer to: constants with names, and parent classes.
-  const mapper = Mappings.createMapper({
-    files: scan.files,
-    read: async file => {
-      if (run !== pmRun) return null;
-      const res = await readScanned(scan, file, conn);
-      if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
-      return res.error ? null : res.content;
-    },
+
+  $(prefix + '-copy').addEventListener('click', async () => {
+    const text = [['Component', 'Default name', 'Annotation', 'Class', 'Camel Processor', 'File path', 'Java file'],
+      ...self.rows.map(r => [r.component ? r.component.name : 'N/A', r.component && !r.component.explicit ? 'yes' : '', r.component ? r.component.annotation : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setRepoStatus(`${self.rows.length} classes copied (tab-separated, pastes into Excel).`);
+    } catch {
+      setRepoStatus('Clipboard not available in this browser.', true);
+    }
   });
-  const stopped = await readList('pm', list, () => run === pmRun, failed, async file => {
-    const found = await mapper.componentsOf(file);
-    if (run !== pmRun || !found) return;
-    filesRead++;
-    let browse = '';
-    try { browse = Loc.resolveLocation(file, scan.cfg).browseUrl; } catch { /* no link */ }
-    for (const c of found) pmRows.push({ ...c, browse });
-  });
-  if (run !== pmRun) return;
-  const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-  // As in Bean: by Component (like Bean Id); classes without one last.
-  pmRows.sort((a, b) => (!a.component - !b.component) || byText(a.component ? a.component.name : '', b.component ? b.component.name : '') || byText(a.file, b.file));
-  // The same component name on two classes: Spring would refuse to start.
-  const count = new Map();
-  for (const r of pmRows) if (r.component) count.set(r.component.name, (count.get(r.component.name) || 0) + 1);
-  for (const r of pmRows) {
-    r.dup = !!r.component && count.get(r.component.name) > 1;
-    r.fqcn = r.cls ? (r.pkg ? `${r.pkg}.${r.cls}` : r.cls) : '';
-  }
-  const cloud = Loc.isCloud(scan.cfg);
-  const at = (r, line) => `${esc(r.browse)}${line ? (cloud ? '#lines-' : '#') + line : ''}`;
-  // Columns as in Bean, without Defined in: Component (like Bean Id), Class, File path (its folder), Java file.
-  $('pm-table').querySelector('tbody').innerHTML = pmRows.map(r => `
-    <tr>
-      <td>${r.component ? `<code>${esc(r.component.name)}</code>${r.component.explicit ? '' : ' <small>(default)</small>'}${r.component.annotation !== 'Component' ? ` <small>@${esc(r.component.annotation)}</small>` : ''}${r.dup ? ' <span class="pill dup" title="Another class has the same component name">duplicate</span>' : ''}` : '<span class="none" title="No @Component, @Service, @Named or similar on this class">N/A</span>'}</td>
-      <td>${r.fqcn ? `<code>${esc(r.fqcn)}</code>${r.kind !== 'class' ? ` <small>${esc(r.kind)}</small>` : ''}${r.processor ? ' <span class="rf-tag" title="Implements Camel Processor">Processor</span>' : ''}` : '<span class="none">—</span>'}</td>
-      <td><code class="file-path">${esc(r.file.split('/').slice(0, -1).join('/')) || '/'}</code></td>
-      <td><a href="${at(r, r.line)}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}</a></td>
-    </tr>`).join('');
-  const saved = savePmIndex(scan, pmRows);
-  $('pm-table').hidden = !pmRows.length;
-  $('pm-copy').hidden = !pmRows.length;
-  // Bean Java files not in the repository may be found in this list: draw the Bean list again.
-  if (bmDone && repoScan === scan) drawBeanTable(scan);
-  const components = pmRows.filter(r => r.component).length;
-  const processors = pmRows.filter(r => r.processor).length;
-  $('pm-state').textContent = `${filesRead} file${filesRead === 1 ? '' : 's'}, ${components} component${components === 1 ? '' : 's'}, ${processors} Processor${processors === 1 ? '' : 's'}`;
-  $('pm-state').className = 'state' + (pmRows.length ? ' ok' : '');
-  const unknown = pmRows.filter(r => r.component && r.component.name.includes('${')).length;
-  const dups = new Set(pmRows.filter(r => r.dup).map(r => r.component.name)).size;
-  note([
-    listNote.unsaved(saved),
-    listNote.incomplete(all, list, stopped),
-    dups ? `${dups} component name${dups === 1 ? ' is' : 's are'} used by more than one class (marked).` : '',
-    unknown ? `${unknown} component name${unknown === 1 ? ' is' : 's are'} in a constant that is not in the scanned files.` : '',
-    tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
-    listNote.failed(failed),
-  ].filter(Boolean).join(' '), failed.length > 0);
+
+  return self;
 }
+const processorList = componentList('pm', 'processor, processors', 'processor');
+const utilList = componentList('um', 'util, utils');
 
-$('pm-copy').addEventListener('click', async () => {
-  const text = [['Component', 'Default name', 'Annotation', 'Class', 'Camel Processor', 'File path', 'Java file'],
-    ...pmRows.map(r => [r.component ? r.component.name : 'N/A', r.component && !r.component.explicit ? 'yes' : '', r.component ? r.component.annotation : '', r.fqcn, r.processor ? 'yes' : '', r.file.split('/').slice(0, -1).join('/'), r.file.split('/').pop()])].map(cols => cols.join('\t')).join('\n');
-  try {
-    await navigator.clipboard.writeText(text);
-    setRepoStatus(`${pmRows.length} processors copied (tab-separated, pastes into Excel).`);
-  } catch {
-    setRepoStatus('Clipboard not available in this browser.', true);
-  }
-});
-
-// Beans sub-tab: sub-sub-tabs Processor and Bean (Bean has the list below). Remembered in this browser.
-const BM_SUBS = ['processor', 'bean'];
+// Components sub-tab: sub-sub-tabs Processor, Util and Bean (Bean has the list below). Remembered in this browser.
+const BM_SUBS = ['processor', 'util', 'bean'];
 function showBmSub(name, focus = false) {
   if (!BM_SUBS.includes(name)) name = 'bean';
   for (const b of document.querySelectorAll('#bm-subtabs [data-bmsub]')) {
@@ -1281,7 +1305,7 @@ $('bm-subtabs').addEventListener('keydown', e => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   e.preventDefault();
   const now = BM_SUBS.findIndex(k => document.querySelector(`#bm-subtabs [data-bmsub="${k}"]`).getAttribute('aria-selected') === 'true');
-  showBmSub(BM_SUBS[(now + 1) % BM_SUBS.length], true);
+  showBmSub(BM_SUBS[(now + (e.key === 'ArrowRight' ? 1 : BM_SUBS.length - 1)) % BM_SUBS.length], true);
 });
 showBmSub(store.get('bmSub') || 'bean');
 
@@ -1295,7 +1319,7 @@ function drawBeanTable(scan, filesRead = bmFilesRead) {
   bmRows.sort((a, b) => byText(a.id, b.id) || byText(a.file, b.file));
   const sameId = new Map();
   for (const r of bmRows) sameId.set(r.id, [...(sameId.get(r.id) || []), r]);
-  const procs = pmRows.filter(p => p.cls).map(p => ({ ...p, fqcn: p.pkg ? `${p.pkg}.${p.cls}` : p.cls }));
+  const procs = [...processorList.rows, ...utilList.rows].filter(p => p.cls).map(p => ({ ...p, fqcn: p.pkg ? `${p.pkg}.${p.cls}` : p.cls }));
   const cloud = Loc.isCloud(scan.cfg);
   for (const r of bmRows) {
     r.dup = sameId.get(r.id).some(x => x !== r && Camel.profilesMeet(x.profile, r.profile));
@@ -2216,6 +2240,7 @@ async function loadProc(p, loc) {
         res = again;
         p.path = hit.row.file;
         p.via = hit.exact ? 'class' : 'name';
+        p.list = hit.row.list;
       }
     }
   }
@@ -2271,7 +2296,7 @@ function drawRouteFlow() {
       if (!refs.has(uri)) refs.set(uri, { uri, kind: 'bean', from: s, hit: null, missing: true, several: def && def.several });
       if (def) return ` <span class="rf-note bad">no &lt;bean id&gt; or @Component named ${esc(r.name)}, and ${def.several.length} classes fit the name: ${esc(def.several.join(', '))}</span>`;
       const ixs = componentIndexes(s.file);
-      const hint = !ixs.length || ixs.some(x => !x.all) ? '; scan the repository in the Repository tab (Components › Processor) to search its classes' : ', nor a class of that name';
+      const hint = !ixs.length || ixs.some(x => !x.all) ? '; scan the repository in the Repository tab (Components) to search its classes' : ', nor a class of that name';
       return ` <span class="rf-note bad">no &lt;bean id="${esc(r.name)}" class="…"&gt; in the pulled files, nor a @Component of that name in the Components index${hint}</span>`;
     }
     // The same id in other profiles, with another class: each gets its link too.
@@ -2353,7 +2378,7 @@ function referenceCheck(refs, at, how) {
         : p.state === 'pane' ? ` <span class="rf-tag">${esc(p.pane)}</span>`
         : p.state === 'error' ? ` <span class="rf-note bad">Java file not found: ${esc(p.path)}</span>`
         : ' <span class="rf-note bad">can\'t tell where its Java file is</span>';
-      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › Processor">${h.byName ? 'by name' : '@' + esc(h.annotation)}</span>` : h.id !== h.cls ? ` (&lt;${h.via === 'alias' ? 'alias' : 'bean'}&gt; ${at(h.file, h.line)}${h.via === 'parent' ? `, class from parent <code>${esc(h.parent)}</code>` : ''})` : ''}${(h.alts || []).map(d => `; profile ${esc(d.profile)}: class <code>${esc(d.cls)}</code>`).join('')}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from Processor'}</span>` : ''}${file}`
+      where = h ? `class <code>${esc(h.cls)}</code>${h.component ? ` <span class="rf-tag" title="From Repository › Components › ${esc(h.list)}">${h.byName ? 'by name' : '@' + esc(h.annotation)}</span>` : h.id !== h.cls ? ` (&lt;${h.via === 'alias' ? 'alias' : 'bean'}&gt; ${at(h.file, h.line)}${h.via === 'parent' ? `, class from parent <code>${esc(h.parent)}</code>` : ''})` : ''}${(h.alts || []).map(d => `; profile ${esc(d.profile)}: class <code>${esc(d.cls)}</code>`).join('')}${p.via ? ` <span class="rf-tag" title="Not in the module of the XML file: ${esc(p.path)}">${p.via === 'repo' ? 'other module' : p.via === 'name' ? 'by name' : 'from ' + esc(p.list)}</span>` : ''}${file}`
         : r.several ? `<span class="rf-note bad">${r.several.length} classes fit the name: ${esc(r.several.join(', '))}</span>`
         : '<span class="rf-note bad">no &lt;bean&gt; with this id in the pulled files, nor a @Component or class of that name</span>';
     } else {
@@ -2701,12 +2726,12 @@ function procMessage(p, found) {
   const host = view.routeFiles[p.def.file];
   const where = host && host.loc ? `${host.loc.path.split('/').pop()}:${p.def.line}` : `line ${p.def.line}`;
   const from = p.def.byName ? `By name only: no <bean id> or @Component is named "${p.def.id}" (used in ${where}), but this class fits the name`
-    : p.def.component ? `From @${p.def.annotation} "${p.def.id}" (Repository › Components › Processor), used in ${where}`
+    : p.def.component ? `From @${p.def.annotation} "${p.def.id}" (Repository › Components › ${p.def.list}), used in ${where}`
     : p.def.id !== p.cls ? `From <bean id="${p.def.id}"> in ${where}` : `Named in ${where}`;
   const methods = [...p.methods].map(m => `${m}()`).join(', ');
   const moved = p.via === 'repo' ? ' It is in another module than that XML file.'
     : p.via === 'name' ? ' Found by class name only: the package differs, so check it is the right class.'
-    : p.via ? ' Not in that repository; found in Repository › Components › Processor.' : '';
+    : p.via ? ` Not in that repository; found in Repository › Components › ${p.list}.` : '';
   return `${from}: class ${p.cls}.${moved} ${found ? `Showing the class line and ${methods}.` : `No ${methods} in it: showing the whole file.`}`;
 }
 

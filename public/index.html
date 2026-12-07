@@ -193,9 +193,10 @@
         </div>
       </section>
       <section id="bm-result" class="card repo-sub" data-sub="beans" role="tabpanel" aria-labelledby="sub-beans">
-        <!-- Sub-sub-tabs: Processor, and Bean (the bean id -> class -> Java file list) -->
+        <!-- Sub-sub-tabs: Processor, Util (the same for util folders), and Bean (the bean id -> class -> Java file list) -->
         <div id="bm-subtabs" class="subtabs subsubtabs bm-subtabs" role="tablist" aria-label="Components">
           <button type="button" class="subtab subsubtab" role="tab" data-bmsub="processor" aria-controls="bm-processor" aria-selected="false" tabindex="-1">Processor</button>
+          <button type="button" class="subtab subsubtab" role="tab" data-bmsub="util" aria-controls="bm-util" aria-selected="false" tabindex="-1">Util</button>
           <button type="button" class="subtab subsubtab" role="tab" data-bmsub="bean" aria-controls="bm-bean" aria-selected="true" tabindex="0">Bean</button>
         </div>
         <div id="bm-processor" class="bm-sub" data-bmsub="processor" role="tabpanel" hidden>
@@ -210,6 +211,23 @@
           <p id="pm-note" class="note" hidden></p>
           <div class="table-wrap">
             <table id="pm-table" hidden>
+              <thead><tr><th>Component</th><th>Class</th><th>File path</th><th>Java file</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="bm-util" class="bm-sub" data-bmsub="util" role="tabpanel" hidden>
+          <div class="card-title rf-title">Util <span id="um-state" class="state"></span>
+            <span class="rf-all">
+              <span class="ep-folder-label">Java files under folders</span>
+              <input id="um-folder" aria-label="Folder names, separated by commas" title="Folder names, separated by commas" placeholder="util, utils" autocomplete="off">
+              <button id="um-go" type="button">Map util</button>
+              <button id="um-copy" type="button" hidden>Copy</button>
+            </span>
+          </div>
+          <p id="um-note" class="note" hidden></p>
+          <div class="table-wrap">
+            <table id="um-table" hidden>
               <thead><tr><th>Component</th><th>Class</th><th>File path</th><th>Java file</th></tr></thead>
               <tbody></tbody>
             </table>
