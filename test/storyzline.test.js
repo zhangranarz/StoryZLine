@@ -1399,3 +1399,25 @@ test('parent types: the class has the row, the interface none; overloads, parent
     'GET /remote Client.remote r/Client.java:3',
   ]);
 });
+
+test('routes: <from url>, several <from>, and which XML files are read first or left out', () => {
+  const routes = Camel.parseRoutes('<routes><route id="a"><from url="direct:a_go"/><from uri="seda:a2_goToo"/><to uri="direct:b"/></route><route id="b"><from uri="direct:z"/><from uri="direct:b"/><to uri="seda:a2_goToo"/></route></routes>');
+  assert.deepStrictEqual(routes.map(r => [r.from, Camel.fromUris(r), r.steps.map(x => x.kind)]), [
+    ['direct:a_go', ['direct:a_go', 'seda:a2_goToo'], ['to']],
+    ['direct:z', ['direct:z', 'direct:b'], ['to']],
+  ]);
+  // A call finds a route by any of its <from>.
+  const all = routes.map(route => ({ route, file: 0 }));
+  const flow = Camel.followRoutes(routes[0], all, 0);
+  assert.strictEqual(flow.steps[0].follow.id, 'b');
+  assert.strictEqual(flow.steps[0].follow.steps[0].loop.id, 'a');
+  // Index rows: texts, or only from when saved earlier.
+  assert.deepStrictEqual([Camel.fromUris({ froms: ['x', 'y'] }), Camel.fromUris({ from: 'x' }), Camel.fromUris({ from: '' })], [['x', 'y'], ['x'], []]);
+  const found = findRouteSections('<route id="a">\n<from uri="direct:x"/>\n<from url="direct:y_go"/>\n</route>', ['go']).go;
+  assert.deepStrictEqual(found.map(x => [x.id, x.uri, x.fromLine]), [['a', 'direct:y_go', 3]]);
+
+  const { filesInFolders, isTestFile } = require('../public/shared/location');
+  const files = ['a/src/main/resources/a.xml', 'a/src/main/resources/routes/z.xml', 'b/Routes/v1/y.XML', 'b/src/main/resources/b.txt', 'c/x.xml'];
+  assert.deepStrictEqual(filesInFolders(files, ['routes', 'resources'], '.xml'), ['a/src/main/resources/routes/z.xml', 'b/Routes/v1/y.XML', 'a/src/main/resources/a.xml']);
+  assert.deepStrictEqual(['src/test/resources/r.xml', 'm/src/test/r.xml', 'src/main/resources/test/r.xml', 'my-src/test/r.xml'].map(isTestFile), [true, true, false, false]);
+});

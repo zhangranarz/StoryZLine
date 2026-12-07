@@ -610,7 +610,7 @@ function findRouteSections(src, names) {
       // The innermost <route> around the line.
       const s = sections.filter(x => x.start <= n && n <= x.end).sort((a, b) => b.start - a.start)[0];
       if (!s || list.some(x => x.start === s.start)) continue;
-      const uri = (lines[n - 1].match(/\buri\s*=\s*["']([^"']*)["']/) || [])[1] || '';
+      const uri = (lines[n - 1].match(/\bur[il]\s*=\s*["']([^"']*)["']/) || [])[1] || '';
       list.push({ id: s.id, start: s.start, end: s.end, fromLine: n, uri });
     }
     found[name] = list;

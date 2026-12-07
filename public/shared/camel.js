@@ -95,16 +95,22 @@
     const walk = node => {
       for (const c of node.children) {
         if (c.name !== 'route') { walk(c); continue; }
-        const from = c.children.find(x => x.name === 'from');
+        // Usually one <from>; from and fromLine are the first, froms all of them.
+        const froms = c.children.filter(x => x.name === 'from').map(x => ({ uri: x.attrs.uri || x.attrs.url || '', line: x.line }));
         routes.push({
           id: c.attrs.id || '', line: c.line,
-          from: from ? from.attrs.uri || '' : '', fromLine: from ? from.line : c.line,
-          steps: steps(c.children.filter(x => x !== from)),
+          from: froms.length ? froms[0].uri : '', fromLine: froms.length ? froms[0].line : c.line, froms,
+          steps: steps(c.children.filter(x => x.name !== 'from')),
         });
       }
     };
     walk(parseXml(src));
     return routes;
+  }
+
+  // Every From URI of a route, or of a Routes index row (froms as texts; only from in an older index).
+  function fromUris(r) {
+    return (r.froms && r.froms.length ? r.froms.map(x => (typeof x === 'string' ? x : x.uri)) : [r.from]).filter(Boolean);
   }
 
   // The endpoint name of an in-Camel call (direct:, direct-vm:, seda:, vm:), else null.
@@ -131,8 +137,7 @@
     const index = new Map();
     const byId = new Map();
     for (const x of all) {
-      const name = internalName(x.route.from);
-      if (name && !index.has(name)) index.set(name, x);
+      for (const name of fromUris(x.route).map(internalName)) if (name && !index.has(name)) index.set(name, x);
       if (x.route.id && !byId.has(x.route.id)) byId.set(x.route.id, x);
     }
     let followed = 0;
@@ -225,7 +230,7 @@
     return out;
   }
 
-  const api = { parseXml, parseRoutes, followRoutes, internalName, beanCall, parseBeans, beanRef, routeCalls, routeBeans };
+  const api = { parseXml, parseRoutes, followRoutes, fromUris, internalName, beanCall, parseBeans, beanRef, routeCalls, routeBeans };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZCamel = api;
 })();

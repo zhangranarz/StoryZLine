@@ -781,7 +781,7 @@ const rmIndexKey = (baseUrl, project, repo) => 'rm' + epIndexKey(baseUrl, projec
 function saveRmIndex(scan, folder, rows) {
   const data = {
     project: scan.project, repo: scan.repo, scanned: scan.folder, folder, at: Date.now(),
-    rows: rows.map(({ id, from, calls, beans, line, file }) => ({ id, from, calls, beans, line, file })),
+    rows: rows.map(({ id, from, froms, calls, beans, line, file }) => ({ id, from, froms, calls, beans, line, file })),
   };
   store.set(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo), JSON.stringify(data));
   return store.get(rmIndexKey(scan.cfg.baseUrl, scan.project, scan.repo)) !== '';
@@ -924,7 +924,10 @@ async function mapRoutes() {
   const folder = $('rm-folder').value.trim() || RM_FOLDERS;
   // Beans reads the same files: say which folders.
   $('bm-from').textContent = `from the XML files under ${folderNames(folder).join(', ')} (as Routes)`;
-  const all = filesUnder(scan.files, folder, '.xml');
+  // "routes" folders first, in case there are too many files; test files only when the scan is of a test folder.
+  const everything = Loc.filesInFolders(scan.files, folderNames(folder), '.xml');
+  const all = Loc.isTestFile(scan.folder + '/') ? everything : everything.filter(p => !Loc.isTestFile(p));
+  const tests = everything.length - all.length;
   const list = all.slice(0, EP_MAX_FILES);
   $('rm-copy').hidden = true;
   $('rm-table').hidden = true;
@@ -942,7 +945,7 @@ async function mapRoutes() {
   if (!list.length) {
     $('rm-state').textContent = '';
     $('bm-state').textContent = '';
-    note(`No .xml file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map routes.`);
+    note(`No .xml file is under a folder named ${quoteNames(folder)} here${tests ? ` (except ${tests} under src/test)` : ''}. Change the folder names (separate them with commas) and click Map routes.`);
     $('bm-note').textContent = 'No XML files to read: see Routes.';
     $('bm-note').className = 'note';
     $('bm-note').hidden = false;
@@ -963,7 +966,7 @@ async function mapRoutes() {
       if (res.error) { failed.push(`${file.split('/').pop()}: ${res.error}`); continue; }
       const routes = Camel.parseRoutes(res.content);
       if (!routes.length) noRoute++;
-      for (const r of routes) rmRows.push({ id: r.id, from: r.from, calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
+      for (const r of routes) rmRows.push({ id: r.id, from: r.from, froms: Camel.fromUris(r), calls: Camel.routeCalls(r), beans: Camel.routeBeans(r), line: r.line, file, browse: res.loc.browseUrl });
       for (const b of Camel.parseBeans(res.content)) bmRows.push({ id: b.id, cls: b.cls, line: b.line, file, browse: res.loc.browseUrl });
     }
   };
@@ -973,14 +976,14 @@ async function mapRoutes() {
   rmRows.sort((a, b) => byText(a.file, b.file) || a.line - b.line);
   // The same From URI in more than one route: Camel starts only one of them.
   const seen = new Map();
-  for (const r of rmRows) if (r.from) seen.set(r.from, (seen.get(r.from) || 0) + 1);
-  for (const r of rmRows) r.dup = r.from && seen.get(r.from) > 1;
+  for (const r of rmRows) for (const u of new Set(r.froms)) seen.set(u, (seen.get(u) || 0) + 1);
+  for (const r of rmRows) r.dups = r.froms.filter(u => seen.get(u) > 1);
   drawRouteTable(scan);
   drawBeanTable(scan, list.length - failed.length);
   bmDone = true;
   saveBmIndex(scan, bmRows);
   const files = list.length - failed.length;
-  const dups = new Set(rmRows.filter(r => r.dup).map(r => r.from)).size;
+  const dups = new Set(rmRows.flatMap(r => r.dups)).size;
   $('rm-state').textContent = `${rmRows.length} route${rmRows.length === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}`;
   $('rm-state').className = 'state' + (rmRows.length ? ' ok' : '');
   const saved = saveRmIndex(scan, folder, rmRows);
@@ -988,6 +991,7 @@ async function mapRoutes() {
     saved ? 'Saved as the Routes index: Find Endpoint in the eComm tab fills the Route box from it.' : '',
     all.length > list.length ? `Only the first ${EP_MAX_FILES} of ${all.length} files were read; scan a narrower Path.` : '',
     noRoute ? `${noRoute} file${noRoute === 1 ? ' has' : 's have'} no <route>.` : '',
+    tests ? `${tests} test file${tests === 1 ? '' : 's'} (src/test) left out.` : '',
     dups ? `${dups} From URI${dups === 1 ? ' is' : 's are'} used by more than one route (marked).` : '',
     failed.length ? `Not read: ${failed.join('; ')}` : '',
   ].filter(Boolean).join(' '), failed.length > 0);
@@ -998,7 +1002,7 @@ function drawRouteTable(scan) {
   $('rm-table').querySelector('tbody').innerHTML = rmRows.map(r => `
     <tr>
       <td><code>${esc(r.id) || '<span class="none">(no id)</span>'}</code></td>
-      <td><code>${esc(r.from) || '<span class="none">(no from)</span>'}</code>${r.dup ? ' <span class="pill dup" title="Another route has the same From URI">duplicate</span>' : ''}</td>
+      <td>${r.froms.map(u => `<code>${esc(u)}</code>${r.dups.includes(u) ? ' <span class="pill dup" title="Another route has the same From URI">duplicate</span>' : ''}`).join('<br>') || '<span class="none">(no from)</span>'}</td>
       <td><a href="${esc(r.browse)}${cloud ? '#lines-' : '#'}${r.line}" target="_blank" rel="noopener" title="${esc(r.file)}">${esc(r.file.split('/').pop())}:${r.line}</a></td>
     </tr>`).join('');
   $('rm-table').hidden = !rmRows.length;
@@ -1201,7 +1205,7 @@ $('bm-copy').addEventListener('click', async () => {
 });
 
 $('rm-copy').addEventListener('click', async () => {
-  const text = [['Route Id', 'From URI', 'File', 'Line'], ...rmRows.map(r => [r.id, r.from, r.file, r.line])].map(cols => cols.join('\t')).join('\n');
+  const text = [['Route Id', 'From URI', 'File', 'Line'], ...rmRows.map(r => [r.id, r.froms.join(', '), r.file, r.line])].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
     setRepoStatus(`${rmRows.length} routes copied (tab-separated, pastes into Excel).`);
@@ -1303,7 +1307,7 @@ function routeFilesFor(methodNames, project, repo) {
   const names = [...new Set(methodNames.filter(Boolean))];
   if (!names.length) return { none: 'match' };
   const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
-  const hits = indexes.flatMap(ix => ix.rows.filter(r => rx.test(r.from || '')).map(r => ({ ...r, project: ix.project, repo: ix.repo })));
+  const hits = indexes.flatMap(ix => ix.rows.filter(r => Camel.fromUris(r).some(u => rx.test(u))).map(r => ({ ...r, project: ix.project, repo: ix.repo })));
   if (!hits.length) return { none: 'match' };
   const same = hits.filter(h => h.project === project && h.repo === repo);
   const use = same.length ? same : hits.filter(h => h.project === hits[0].project && h.repo === hits[0].repo);
@@ -1354,8 +1358,7 @@ function referenceFilesFor(startRoutes, project, repo, endpointFiles, pulledRows
   const byFrom = new Map();
   const byId = new Map();
   for (const r of all) {
-    const n = Camel.internalName(r.from);
-    if (n && !byFrom.has(n)) byFrom.set(n, r);
+    for (const n of Camel.fromUris(r).map(Camel.internalName)) if (n && !byFrom.has(n)) byFrom.set(n, r);
     if (r.id && !byId.has(r.id)) byId.set(r.id, r);
   }
   const seen = new Set();
@@ -1422,9 +1425,9 @@ async function addCalledRouteFiles(results, apiPath, conn) {
   if (!pulled.some(r => r.key === 'route') || !endpoint) return null;
   const names = [...new Set(Java.traceFlows({ endpoint: endpoint.content, endpointRows: endpointRowsOf(endpoint), apiPath }).rows.map(r => r.endpoint.name))];
   if (!names.length) return null;
-  const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, calls: Camel.routeCalls(rt), beans: Camel.routeBeans(rt), line: rt.line, file: f.loc.path, key: f.key })));
+  const rows = pulled.flatMap(f => Camel.parseRoutes(f.content).map(rt => ({ id: rt.id, from: rt.from, froms: Camel.fromUris(rt), calls: Camel.routeCalls(rt), beans: Camel.routeBeans(rt), line: rt.line, file: f.loc.path, key: f.key })));
   const rx = new RegExp(`_(?:${names.map(n => n.replace(/\$/g, '\\$')).join('|')})(?![\\w$])`);
-  const start = rows.filter(r => r.key === 'route' && rx.test(r.from || ''));
+  const start = rows.filter(r => r.key === 'route' && Camel.fromUris(r).some(u => rx.test(u)));
   if (!start.length) return null;
   const { project, repo, ref } = pulled.find(r => r.key === 'route').loc;
   const refs = referenceFilesFor(start, project, repo, pulled.map(f => f.loc.path), rows);
@@ -2071,7 +2074,7 @@ function drawRouteFlow() {
   $('route-flow').innerHTML = tabs + found.map(({ route, file }, i) => {
     const flow = Camel.followRoutes(route, view.camel, file);
     return `<div class="rf-route" data-rf="${i}"${found.length > 1 && i !== view.rfTab ? ' hidden' : ''}><div class="rf-head">route <code>${esc(route.id || route.from)}</code> ${at(file, route.line)}</div>` +
-      `<ol><li><span class="rf-kind">from</span> <code>${esc(route.from)}</code> ${at(file, route.fromLine)}</li>${flow.steps.map(stepHtml).join('')}</ol></div>`;
+      `<ol>${(route.froms.length ? route.froms : [{ uri: route.from, line: route.fromLine }]).map(f => `<li><span class="rf-kind">from</span> <code>${esc(f.uri)}</code> ${at(file, f.line)}</li>`).join('')}${flow.steps.map(stepHtml).join('')}</ol></div>`;
   }).join('') + referenceCheck([...refs.values()], at, how) +
     (missing ? `<p class="note">Only routes in the pulled files are followed. ${view.routeFiles.some(f => f.key === 'routeRef')
       ? 'Add more base route files with a pattern in Reference File (e.g. <code>base*</code>).'

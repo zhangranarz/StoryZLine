@@ -177,6 +177,18 @@
     return { files, next };
   }
 
+  // The files ending in ext with one of the folders (any level) in their path, each once: those of
+  // the first folder name first, so a limit on how many are read leaves out the less likely ones.
+  function filesInFolders(paths, folders, ext) {
+    const inFolder = name => paths.filter(p => p.toLowerCase().endsWith(ext) && p.split('/').slice(0, -1).some(s => s.toLowerCase() === name.toLowerCase()));
+    return [...new Set(folders.flatMap(inFolder))];
+  }
+
+  // A file of the tests (src/test/...), not of the application.
+  function isTestFile(path) {
+    return /(^|\/)src\/test\//i.test(path);
+  }
+
   // The Java file of a class named in an XML file (e.g. a Spring <bean class>), in the same module:
   // the XML's folders before src/main (or before resources), then src/main/java and the package.
   //   spl-src/src/main/resources/AA.xml + com.base.procssor.ValidateSubmitProcessor
@@ -272,7 +284,7 @@
 
   const api = {
     resolveLocation, buildFileUrl, commandPathFrom, loginCheckUrl, responseProblem, isCloud, LocationError,
-    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, fileListUrl, parseFileList,
+    hasWildcard, globToRegExp, folderListUrl, parseFolderListing, javaPathFor, fileListUrl, parseFileList, filesInFolders, isTestFile,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else window.StoryZLocation = api;
