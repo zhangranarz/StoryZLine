@@ -8,6 +8,7 @@ const Diagram = window.StoryZDiagram;
 const Camel = window.StoryZCamel;
 const Mappings = window.StoryZMappings;
 const Family = window.StoryZFamily;
+const Template = window.StoryZTemplate;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // Remember the last inputs per browser, purely as a convenience.
@@ -1335,7 +1336,8 @@ async function mapRoutes() {
 }
 
 // ---- Repository › Template: the Velocity (.vm) and FreeMarker (.ftl) templates, and the routes that use
-// them by <to uri="velocity:templates/x.vm"/> or "freemarker:templates/x.ftl". Only file names are needed; the routes are those of the Routes list. ----
+// them by <to uri="velocity:templates/x.vm"/> or "freemarker:templates/x.ftl" (the routes of the Routes list). The files are read for
+// their serviceVersionNumber. ----
 
 let tmRows = [];
 let tmRun = 0;
@@ -1345,7 +1347,19 @@ const TM_FILES = ['.vm', '.ftl'];
 $('tm-folder').value = store.get('tmFolder') || TM_FOLDERS;
 $('tm-folder').addEventListener('input', () => store.set('tmFolder', $('tm-folder').value.trim()));
 $('tm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapTemplates(); } });
-$('tm-go').addEventListener('click', () => mapTemplates());
+mapButton('tm', () => mapTemplates());
+
+// The serviceVersionNumber values of a template ([{ value, line, from }], see shared/template.js) as HTML;
+// link(v): the opening tag of a link to its line, or ''.
+const VERSION_FROM = {
+  variable: 'Set in a variable of the template',
+  default: 'The fallback in the template: the application can fill in another one',
+  'run time': 'An expression: the value is only known when the application runs',
+};
+const versionHtml = (versions, link = () => '') => versions.map(v => {
+  const a = link(v);
+  return `${a}<code>${esc(v.value) || '(empty)'}</code>${a ? '</a>' : ''}${v.from ? ` <span class="rf-tag" title="${VERSION_FROM[v.from]}">${v.from}</span>` : ''}`;
+}).join(', ');
 
 async function mapTemplates() {
   if (!repoScan) return;
@@ -1397,9 +1411,22 @@ async function mapTemplates() {
   const mark = Loc.isCloud(scan.cfg) ? '#lines-' : '#';
   const useHtml = u => `<code>${esc(u.id)}</code> <a href="${esc(u.browse)}${mark}${u.line}" target="_blank" rel="noopener" title="${esc(plainPath(u.file))}">${esc(u.file.split('/').pop())}:${u.line}</a>` +
     (u.byName ? ` <span class="rf-tag" title="The route says ${esc(u.byName)}: only the file name fits">by name</span>` : '');
+  // Each file's serviceVersionNumber. The files of a base were mostly read with the base's own list.
+  const failed = [];
+  const toRead = tmRows.filter(r => r.file).slice(0, MAX_LIST_FILES);
+  const rowOf = new Map(toRead.map(r => [r.file, r]));
+  const conn = connection();
+  const stopped = await readList('tm', [...rowOf.keys()], () => run === tmRun, failed, async file => {
+    const res = await readNamed(scan, file, conn);
+    if (res.error) failed.push(`${file.split('/').pop()}: ${res.error}`);
+    else rowOf.get(file).versions = Template.serviceVersions(res.content, file);
+  });
+  if (run !== tmRun || repoScan !== scan) return;
   $('tm-table').querySelector('tbody').innerHTML = tmRows.map(r => `
     <tr${r.overridden ? ' class="overridden"' : ''}>
       <td><code>${esc(r.resource)}</code>${r.file ? levelTag(scan, r) : ''}</td>
+      <td>${r.versions && r.versions.length ? versionHtml(r.versions, v => `<a href="${esc(browseUrlOf(scan, r.file))}${mark}${v.line}" target="_blank" rel="noopener" title="serviceVersionNumber, line ${v.line}">`)
+        : `<span class="none" title="${r.versions ? 'No serviceVersionNumber in this file' : r.file ? 'Not read' : 'Template not found'}">${r.versions || !r.file ? '—' : '?'}</span>`}</td>
       <td>${r.uses.map(useHtml).join('<br>') || '<span class="none">—</span>'}</td>
       <td>${r.file ? `<code class="file-path">${esc(plainPath(r.file).split('/').slice(0, -1).join('/')) || '/'}</code>` : '<span class="none">—</span>'}</td>
       <td>${r.file ? `<a href="${esc(browseUrlOf(scan, r.file))}" target="_blank" rel="noopener" title="${esc(plainPath(r.file))}">${esc(r.file.split('/').pop())}</a>`
@@ -1409,21 +1436,24 @@ async function mapTemplates() {
   $('tm-table').hidden = $('tm-copy').hidden = !tmRows.length;
   const own = rows.filter(r => !r.level);
   const used = own.filter(r => r.uses.length).length;
-  $('tm-state').textContent = `${own.length} template${own.length === 1 ? '' : 's'}, ${used} used by a route${baseCount(scan, rows)}`;
+  const versioned = own.filter(r => r.versions && r.versions.length).length;
+  $('tm-state').textContent = `${own.length} template${own.length === 1 ? '' : 's'}, ${used} used by a route, ${versioned} with a service version${baseCount(scan, rows)}`;
   $('tm-state').className = 'state' + (rows.length && !missing.size ? ' ok' : '');
   const text = [
     !listed ? `No .vm or .ftl file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map templates.` : '',
     missing.size ? `${missing.size} template${missing.size === 1 ? '' : 's'} named in a route ${missing.size === 1 ? 'was' : 'were'} not found.` : '',
     dynamic ? `${dynamic} template call${dynamic === 1 ? ' has' : 's have'} a name filled in when the application runs (\${…} or {{…}}), so not matched.` : '',
     own.length > used ? 'A template without a route can still be used by Java code, by a route that is not in the Routes list, or by another template.' : '',
+    listNote.incomplete(toRead, toRead, stopped),
+    listNote.failed(failed),
   ].filter(Boolean).join(' ');
   $('tm-note').textContent = text;
   $('tm-note').hidden = !text;
 }
 
 $('tm-copy').addEventListener('click', async () => {
-  const text = [['Template', 'Used by route', 'Route file', 'Line', 'File path', 'File', 'Repository'],
-    ...tmRows.flatMap(r => (r.uses.length ? r.uses : [null]).map(u => [r.resource, u ? u.id : '', u ? plainPath(u.file) : '', u ? u.line : '',
+  const text = [['Template', 'Service version', 'Used by route', 'Route file', 'Line', 'File path', 'File', 'Repository'],
+    ...tmRows.flatMap(r => (r.uses.length ? r.uses : [null]).map(u => [r.resource, (r.versions || []).map(v => v.value + (v.from ? ` (${v.from})` : '')).join(', ').replace(/\s+/g, ' '), u ? u.id : '', u ? plainPath(u.file) : '', u ? u.line : '',
       plainPath(r.file).split('/').slice(0, -1).join('/'), r.file ? r.file.split('/').pop() : 'not found', r.file ? levelText(repoScan, r) : '']))].map(cols => cols.join('\t')).join('\n');
   try {
     await navigator.clipboard.writeText(text);
@@ -2661,6 +2691,7 @@ async function loadTemplate(t, loc) {
     t.via = hit.how === 'name' ? 'name' : hit.how === 'repo' && Family.sameRepo(w, loc) ? 'repo' : '';
     t.others = hit.others.map(p => Family.locate(p, family[0]).path);
     t.error = t.file.error || '';
+    t.versions = t.file.error ? [] : Template.serviceVersions(t.file.content, w.path);
   } else {
     t.error = hit ? `${hit.several.length} files are named ${t.name}, none in that folder: ${hit.several.map(p => Family.locate(p, family[0]).path).join(', ')}`
       : complete ? `no ${t.resource} in ${family.map(r => r.repo).join(' or ')}` : 'the file list of the repository could not be read completely';
@@ -2670,7 +2701,7 @@ async function loadTemplate(t, loc) {
   drawRouteFlow();
   if (view.panes.template) drawPane('template');
 }
-const templateTags = t => `${repoTag(t.file && t.file.loc)}${t.via === 'repo' ? ' <span class="rf-tag" title="In another module than the Route file">other module</span>' : t.via === 'name' ? ' <span class="rf-tag" title="Only the file name fits, the folder differs: check it is the right file">by name</span>' : ''}`;
+const templateTags = t => `${repoTag(t.file && t.file.loc)}${t.via === 'repo' ? ' <span class="rf-tag" title="In another module than the Route file">other module</span>' : t.via === 'name' ? ' <span class="rf-tag" title="Only the file name fits, the folder differs: check it is the right file">by name</span>' : ''}${t.versions && t.versions.length ? ` <span class="tpl-version" title="serviceVersionNumber in the template">service version ${versionHtml(t.versions)}</span>` : ''}`;
 
 // The line of a Processor's class declaration (1 if not found).
 function procClassLine(p) {
@@ -2915,7 +2946,8 @@ $('route-flow').addEventListener('click', e => {
     const i = view.rowTemplates.findIndex(t => t.key === tpl.dataset.tpl);
     if (i < 0) return;
     view.templateTab = i;
-    jumpTo('template', 1);
+    const { versions } = view.rowTemplates[i];
+    jumpTo('template', versions && versions.length ? versions[0].line : 1);
     return;
   }
   const a = e.target.closest('a[data-line]');
@@ -3028,7 +3060,11 @@ function rowParts(key, row) {
     if (!ms.length) return { ranges: [], marks: [classLine] };
     return { ranges: mergeRanges([[classLine, classLine], ...ms.map(m => [m.startLine, m.endLine])]), marks: [classLine, ...ms.map(m => m.declLine)] };
   }
-  if (!row || key === 'template') return { ranges: [], marks: [] };  // a template is shown whole
+  if (key === 'template') {  // shown whole, with its serviceVersionNumber marked
+    const t = view.rowTemplates[view.templateTab];
+    return { ranges: [], marks: ((t && t.versions) || []).map(v => v.line) };
+  }
+  if (!row) return { ranges: [], marks: [] };
   // A Command named by @CommandHandler: the whole class, its declaration marked.
   if (key === 'command' && row.commandAuto) return { ranges: [], marks: [row.commandAuto.classLine] };
   const found = (key === 'endpoint' ? [row.endpoint] : row[key]).filter(Boolean);
@@ -3214,6 +3250,7 @@ function drawPane(key) {
 function templateMessage(t) {
   const { loc } = view.routeFiles[t.from.file];
   return `From ${t.scheme}:${t.resource} in ${loc.path.split('/').pop()}:${t.from.line}.` +
+    (t.versions && t.versions.length ? ` serviceVersionNumber: ${t.versions.map(v => `${v.value || '(empty)'}${v.from ? ` (${v.from})` : ''}, line ${v.line}`).join('; ')}.` : ' No serviceVersionNumber in it.') +
     (t.via === 'name' ? ' Found by file name only: the folder differs, so check it is the right file.' : t.via === 'repo' ? ' It is in another module than that Route file.' : '') +
     (t.others && t.others.length ? ` Also: ${t.others.join(', ')}.` : '');
 }

@@ -1705,3 +1705,39 @@ test('Velocity templates: the velocity: steps of a route, and their .vm files', 
   const both = mergeFiles([{ project: 'P', repo: 'pay', files: [files[0]] }, { project: 'P', repo: 'core', files: ['src/main/resources/templates/a.vm', 'src/main/resources/templates/z.vm'] }]);
   assert.deepStrictEqual(both.map(p => p.split('/').pop()), ['a.vm', 'z.vm']);
 });
+
+test('serviceVersionNumber in .vm and .ftl templates', () => {
+  const { fieldValues, serviceVersions } = require('../public/shared/template');
+  const all = (src, file = 'a.vm') => serviceVersions(src, file).map(v => v.value + (v.from ? ` (${v.from})` : ''));
+  const cases = [
+    ['{"serviceRequestHeader":{ "serviceContext":{"serviceVersionNumber":"2.3"}}}', ['2.3']],
+    ['{"serviceVersionNumber" : 2.3}', ['2.3']],
+    ["{'serviceVersionNumber': '2.3', 'x': 1}", ['2.3']],
+    ['{"serviceVersionNumber":\n   "2.3"}', ['2.3']],
+    ['"{\\"serviceVersionNumber\\":\\"2.3\\",\\"a\\":\\"b\\"}"', ['2.3']],
+    ['<h:serviceVersionNumber type="x"> 2.3 </h:serviceVersionNumber>', ['2.3']],
+    ['<ctx serviceVersionNumber="2.3" a="b"/>', ['2.3']],
+    ['$ctx.put("serviceVersionNumber", "2.3")', ['2.3']],
+    ['{"serviceVersionNumber":""}', ['']],
+    ['{"serviceVersionNumber":"$!{headers.version}"}', ['$!{headers.version} (run time)']],
+    ['{"serviceVersionNumber":"$headers.version"}', ['$headers.version (run time)']],
+    ['#set($v = "2.3")\n{"serviceVersionNumber":"$v"}', ['2.3 (variable)']],
+    ["#set( $serviceVersionNumber = '2.3' )\n{\"version\":\"$serviceVersionNumber\"}", ['2.3 (variable)']],
+    ['#if($a)"serviceVersionNumber":"2.3"#else"serviceVersionNumber":"2.4"#end "serviceVersionNumber":"2.3"', ['2.3', '2.4']],
+    ['## "serviceVersionNumber":"1.0"\n#* "serviceVersionNumber":"1.1" *#\n"serviceVersionNumber":"2.3"', ['2.3']],
+    ['{"myserviceVersionNumber":"1","serviceVersionNumberOld":"2","v":"${headers.serviceVersionNumber}"}', []],
+    ['#if($serviceVersionNumber == "2.3") x #end', []],
+    ['', []],
+  ];
+  for (const [src, want] of cases) assert.deepStrictEqual(all(src), want, src);
+  const ftl = [
+    ['<#assign ver="2.3">{"serviceVersionNumber":"${ver}"}', ['2.3 (variable)']],
+    ['{"serviceVersionNumber":"${(headers.v)!"2.3"}","a":"b"}', ['2.3 (default)']],
+    ["{\"serviceVersionNumber\":\"${v?default('2.3')}\"}", ['2.3 (default)']],
+    ['{"serviceVersionNumber":"${headers.v}"}', ['${headers.v} (run time)']],
+    ['<#assign h = {"serviceVersionNumber":"2.3"}>', ['2.3']],
+    ['<#-- "serviceVersionNumber":"1.0" -->\n"color":"##fff", "serviceVersionNumber":"2.3"', ['2.3']],
+  ];
+  for (const [src, want] of ftl) assert.deepStrictEqual(all(src, 'a.ftl'), want, src);
+  assert.deepStrictEqual(fieldValues('{\n\n"serviceVersionNumber":"2.3"}', 'serviceVersionNumber'), [{ value: '2.3', line: 3, from: '' }]);
+});

@@ -1,3 +1,6 @@
 <#-- Demo template for StoryZLine: invented, not a real application's. -->
-Receipt ${headers.reference!"-"}
-<#if body.accepted>Accepted<#else>Rejected</#if>
+{
+  "serviceVersionNumber": "${(headers.serviceVersion)!"1.4"}",
+  "receipt": "${headers.reference!"-"}",
+  "status": "<#if body.accepted>Accepted<#else>Rejected</#if>"
+}

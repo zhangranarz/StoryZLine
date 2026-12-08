@@ -1,5 +1,11 @@
 ## Demo template for StoryZLine: invented, not a real application's.
 {
+  "serviceRequestHeader": {
+    "serviceContext": {
+      "serviceName": "submitApplication",
+      "serviceVersionNumber": "2.3"
+    }
+  },
   "reference": "$!{headers.reference}",
   "status": "#if($body.accepted)ACCEPTED#else REJECTED#end"
 }

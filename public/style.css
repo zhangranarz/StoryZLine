@@ -224,6 +224,8 @@ pre { margin: 0; overflow: auto; max-height: 75vh; background: var(--code-bg); f
 .rf-line { margin-left: 6px; color: var(--gutter); font-size: 12px; }
 .rf-link, .rf-proc, .rf-tpl { margin-left: 6px; font-size: 12px; font-weight: 600; }
 .rf-proc, .rf-tpl { color: var(--ok); }
+.tpl-version { margin-left: 6px; font-size: 12px; color: var(--muted); }
+.tpl-version code { color: var(--text); font-weight: 600; }
 .rf-note { margin-left: 6px; color: var(--muted); font-size: 12px; font-style: italic; }
 .rf-sub { margin: 4px 0 6px; padding: 2px 0 2px 10px; border-left: 2px solid var(--accent); }
 .rf-sub.rf-ref { border-left-color: var(--ok); }
