@@ -1675,6 +1675,7 @@ test('Velocity templates: the velocity: steps of a route, and their .vm files', 
   ].map(of), Array(6).fill('templates/a.vm'));
   assert.deepStrictEqual(['velocity:t/${header.x ? 1 : 2}.vm', 'velocity:{{mail.template}}', 'velocity:bean:x', 'velocity:', 'direct:velocity', 'bean:x'].map(of), ['dynamic', 'dynamic', null, null, null, null]);
   assert.strictEqual(templateRef({ kind: 'log', target: 'velocity:a.vm' }), null);
+  assert.deepStrictEqual(templateRef({ kind: 'to', target: 'freemarker:classpath:templates/a.ftl?contentCache=true' }), { scheme: 'freemarker', resource: 'templates/a.ftl', dynamic: false });
   const [route] = parseRoutes('<routes>\n<route id="r"><from uri="direct:a"/>\n<to url="velocity:templates/a.vm"/>\n<choice><when><simple>x</simple>\n<to uri="velocity:templates/b.vm"/><to uri="velocity:templates/a.vm"/></when></choice></route></routes>');
   assert.deepStrictEqual(routeTemplates(route).map(t => [t.resource, t.line]), [['templates/a.vm', 3], ['templates/b.vm', 5]]);
 
@@ -1690,6 +1691,11 @@ test('Velocity templates: the velocity: steps of a route, and their .vm files', 
   assert.deepStrictEqual([files[2], files[6], 'a/b.vm'].map(templateName), ['templates/mail/b.vm', 'template/d.vm', 'b.vm']);
   assert.strictEqual(filesInFolders(files, ['template', 'templates'], '.vm').length, 5);
   assert.strictEqual(filesInFolders(files, ['*.vm'], '.vm').length, 7);
+  const mixed = ['r/templates/a.vm', 'r/template/v1/b.FTL', 'r/templates/c.html', 'r/other/d.ftl'];
+  assert.deepStrictEqual(filesInFolders(mixed, ['template', 'templates'], ['.vm', '.ftl']), ['r/template/v1/b.FTL', 'r/templates/a.vm']);
+  assert.deepStrictEqual(filesInFolders(mixed, ['*.ftl'], ['.vm', '.ftl']), ['r/template/v1/b.FTL', 'r/other/d.ftl']);
+  const ftl = 'src/main/resources/templates/a.ftl';
+  assert.deepStrictEqual(mergeFiles([{ project: 'P', repo: 'pay', files: [ftl] }, { project: 'P', repo: 'core', files: [ftl] }]), [ftl]);
   // A template in both repositories: the extending one's.
   const both = mergeFiles([{ project: 'P', repo: 'pay', files: [files[0]] }, { project: 'P', repo: 'core', files: ['src/main/resources/templates/a.vm', 'src/main/resources/templates/z.vm'] }]);
   assert.deepStrictEqual(both.map(p => p.split('/').pop()), ['a.vm', 'z.vm']);

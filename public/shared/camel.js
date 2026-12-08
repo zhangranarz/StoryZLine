@@ -239,14 +239,15 @@
     return m[1].toLowerCase() === 'class' ? { cls: m[2], method } : { name: m[2], method };
   }
 
-  // The Velocity template a step uses: <to uri="velocity:templates/x.vm?encoding=UTF-8"/> -> { resource:
-  // "templates/x.vm", dynamic }; null for other steps. Also velocity://, velocity:classpath: and velocity:file:.
+  // The Velocity or FreeMarker template a step uses: <to uri="velocity:templates/x.vm?encoding=UTF-8"/> or
+  // "freemarker:templates/x.ftl" -> { scheme: "velocity", resource: "templates/x.vm", dynamic }; null for other
+  // steps. Also velocity://, velocity:classpath: and velocity:file:.
   // dynamic: part of the name (${…} or {{…}}) is only known when the application runs.
   function templateRef(step) {
-    const m = SENDERS.has(step.kind) && /^velocity:(?:\/\/)?((?:\$\{[^}]*\}|\{\{[^}]*\}\}|[^?])*)/i.exec(String(step.target || '').trim());
-    if (!m || /^(https?|bean|ref):/i.test(m[1])) return null;
-    const resource = m[1].replace(/^(classpath|file):/i, '').replace(/^(\.?\/)+/, '').trim();
-    return resource ? { resource, dynamic: /\$\{|\{\{/.test(resource) } : null;
+    const m = SENDERS.has(step.kind) && /^(velocity|freemarker):(?:\/\/)?((?:\$\{[^}]*\}|\{\{[^}]*\}\}|[^?])*)/i.exec(String(step.target || '').trim());
+    if (!m || /^(https?|bean|ref):/i.test(m[2])) return null;
+    const resource = m[2].replace(/^(classpath|file):/i, '').replace(/^(\.?\/)+/, '').trim();
+    return resource ? { scheme: m[1].toLowerCase(), resource, dynamic: /\$\{|\{\{/.test(resource) } : null;
   }
 
   // The templates a route uses, at any depth, each once: [{ resource, dynamic, line }].

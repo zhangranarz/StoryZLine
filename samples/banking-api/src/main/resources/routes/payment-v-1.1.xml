@@ -10,5 +10,6 @@
         <process ref="amlCheckProcessor"/>
         <to uri="bean:paymentController?method=processSubmitApi"/>
         <to uri="velocity:templates/submitApplication.vm?encoding=UTF-8"/>
+        <to uri="freemarker:templates/submitReceipt.ftl"/>
     </route>
 </routes>

@@ -182,7 +182,7 @@
   // ("*Processor.java"), in any folder, or anywhere under one ("base/*Processor.java"). Case is not minded.
   function folderTest(entry) {
     const parts = entry.split('/').filter(Boolean).map(globToRegExp);
-    const file = /\.(java|xml|vm)$/i.test(entry) ? parts.pop() : null;
+    const file = /\.(java|xml|vm|ftl)$/i.test(entry) ? parts.pop() : null;
     return p => {
       const folders = p.split('/');
       const name = folders.pop();
@@ -194,8 +194,9 @@
 
   // The files ending in ext that fit one of the entries, each once: those of the first entry first, so
   // a limit on how many are read leaves out the less likely ones.
+  // ext: one ending, or a list of them.
   function filesInFolders(paths, entries, ext) {
-    const files = paths.filter(p => p.toLowerCase().endsWith(ext));
+    const files = paths.filter(p => [].concat(ext).some(x => p.toLowerCase().endsWith(x)));
     return [...new Set(entries.flatMap(e => files.filter(folderTest(e))))];
   }
 

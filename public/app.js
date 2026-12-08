@@ -1334,13 +1334,14 @@ async function mapRoutes() {
   await mapTemplates();
 }
 
-// ---- Repository › Template: the Velocity templates (.vm files), and the routes that use them by
-// <to uri="velocity:templates/x.vm"/>. Only file names are needed; the routes are those of the Routes list. ----
+// ---- Repository › Template: the Velocity (.vm) and FreeMarker (.ftl) templates, and the routes that use
+// them by <to uri="velocity:templates/x.vm"/> or "freemarker:templates/x.ftl". Only file names are needed; the routes are those of the Routes list. ----
 
 let tmRows = [];
 let tmRun = 0;
 let rmDone = false;  // the Routes list is complete
 const TM_FOLDERS = 'template, templates';
+const TM_FILES = ['.vm', '.ftl'];
 $('tm-folder').value = store.get('tmFolder') || TM_FOLDERS;
 $('tm-folder').addEventListener('input', () => store.set('tmFolder', $('tm-folder').value.trim()));
 $('tm-folder').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); mapTemplates(); } });
@@ -1359,9 +1360,9 @@ async function mapTemplates() {
   const { files, complete } = await familyFinder(scan.family, connection());
   if (run !== tmRun || repoScan !== scan) return;
 
-  // The .vm files under the folders, of this repository and its bases.
+  // The template files under the folders, of this repository and its bases.
   const isTest = Loc.isTestFile(scan.folder + '/');
-  const rows = [scan, ...scan.parents].flatMap((s, level) => Loc.filesInFolders(s.files, folderNames(folder), '.vm').filter(p => isTest || !Loc.isTestFile(p))
+  const rows = [scan, ...scan.parents].flatMap((s, level) => Loc.filesInFolders(s.files, folderNames(folder), TM_FILES).filter(p => isTest || !Loc.isTestFile(p))
     .map(p => ({ resource: Loc.templateName(p), file: Family.nameFrom(scan, s, p), level, uses: [], how: '' })));
   Family.markOverrides(rows, r => [r.resource]);
   const byFile = new Map(rows.map(r => [r.file, r]));
@@ -1411,9 +1412,9 @@ async function mapTemplates() {
   $('tm-state').textContent = `${own.length} template${own.length === 1 ? '' : 's'}, ${used} used by a route${baseCount(scan, rows)}`;
   $('tm-state').className = 'state' + (rows.length && !missing.size ? ' ok' : '');
   const text = [
-    !listed ? `No .vm file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map templates.` : '',
+    !listed ? `No .vm or .ftl file is under a folder named ${quoteNames(folder)} here. Change the folder names (separate them with commas) and click Map templates.` : '',
     missing.size ? `${missing.size} template${missing.size === 1 ? '' : 's'} named in a route ${missing.size === 1 ? 'was' : 'were'} not found.` : '',
-    dynamic ? `${dynamic} velocity: call${dynamic === 1 ? ' has' : 's have'} a name filled in when the application runs (\${…} or {{…}}), so not matched.` : '',
+    dynamic ? `${dynamic} template call${dynamic === 1 ? ' has' : 's have'} a name filled in when the application runs (\${…} or {{…}}), so not matched.` : '',
     own.length > used ? 'A template without a route can still be used by Java code, by a route that is not in the Routes list, or by another template.' : '',
   ].filter(Boolean).join(' ');
   $('tm-note').textContent = text;
@@ -2394,7 +2395,7 @@ function render(results, apiPath, handlers = {}) {
   view.procs = new Map();  // by project/repo/path: { cls, simple, path, def, methods, state, file? }
   view.rowProcs = [];      // the selected row's, one tab each in the Processor pane
   view.procTab = 0;
-  view.templates = new Map();  // Velocity templates the routes use: { key, resource, name, state, file?, via }
+  view.templates = new Map();  // templates the routes use: { key, resource, name, state, file?, via }
   view.rowTemplates = [];      // the selected row's, one tab each in the Template pane
   view.templateTab = 0;
   view.linkable = [['controller', 'Controller'], ['api', 'API']].flatMap(([key, label]) =>
@@ -2635,13 +2636,13 @@ async function loadProc(p, loc) {
   if (view.panes.processor) drawPane('processor');
 }
 
-// The template of a velocity: step, pulled once: found by its name in the XML file's module, then in the
+// The template of a velocity: or freemarker: step, pulled once: found by its name in the XML file's module, then in the
 // whole repository (and its family, see familyFor).
-function templateFor(resource, file, line) {
+function templateFor({ scheme, resource }, file, line) {
   const { loc } = view.routeFiles[file];
   const key = `${loc ? `${Family.nameOf(loc)}/${loc.path}` : file}|${resource}`;
   if (!view.templates.has(key)) {
-    const t = { key, resource, name: resource.split('/').pop(), from: { file, line }, state: loc ? 'loading' : 'error', error: loc ? '' : 'can\'t tell its repository', file: null, via: '' };
+    const t = { key, scheme, resource, name: resource.split('/').pop(), from: { file, line }, state: loc ? 'loading' : 'error', error: loc ? '' : 'can\'t tell its repository', file: null, via: '' };
     view.templates.set(key, t);
     if (loc) loadTemplate(t, loc);
   }
@@ -2761,13 +2762,13 @@ function drawRouteFlow() {
       : p.state === 'nopath' ? ' <span class="rf-note bad">can\'t tell where its Java file is</span>' : '';
     return `${methodLink} <a href="#" class="rf-proc" data-proc="${esc(p.key)}" title="${esc(p.cls)}">→ class ${esc(p.simple)}</a>${repoTag(p.file && p.file.loc)}${def.byName || p.via === 'name' ? ' <span class="rf-tag" title="Matched by class name only: check it is the right class">by name</span>' : ''}${profile(def)}${state}${others}`;
   };
-  // A velocity: step: a link to its template (the Template pane).
+  // A velocity: or freemarker: step: a link to its template (the Template pane).
   const templateHtml = s => {
     const r = Camel.templateRef(s);
     if (!r) return '';
     if (r.dynamic) return ' <span class="rf-note">the template\'s name is filled in when the application runs</span>';
-    const t = templateFor(r.resource, s.file, s.line);
-    const uri = `velocity:${r.resource}`;
+    const t = templateFor(r, s.file, s.line);
+    const uri = `${r.scheme}:${r.resource}`;
     if (!refs.has(uri) || (refs.get(uri).missing && t.state !== 'error')) refs.set(uri, { uri, kind: 'template', from: s, hit: t, missing: t.state === 'error' });
     if (!view.rowTemplates.includes(t)) view.rowTemplates.push(t);
     return t.state === 'error' ? ` <span class="rf-note bad">template not found: ${esc(t.error)}</span>`
@@ -3136,7 +3137,7 @@ function drawPane(key) {
     q('pane-label').textContent = 'Template';
     q('pane-file').textContent = t ? t.name : '—';
     q('pane-where').textContent = t ? t.resource : '';
-    q('pane-msg').textContent = !t ? 'No step of this row\'s Route flow uses a template (<to uri="velocity:templates/….vm"/>).' : t.state === 'loading' ? `Pulling ${t.resource}…` : `Template not found: ${t.error}.`;
+    q('pane-msg').textContent = !t ? 'No step of this row\'s Route flow uses a template (<to uri="velocity:templates/….vm"/> or "freemarker:templates/….ftl").' : t.state === 'loading' ? `Pulling ${t.resource}…` : `Template not found: ${t.error}.`;
     q('pane-msg').className = 'pane-msg note' + (t && t.state === 'error' ? ' error' : '');
     q('pane-msg').hidden = false;
     q('pane-code').innerHTML = '';
@@ -3212,7 +3213,7 @@ function drawPane(key) {
 
 function templateMessage(t) {
   const { loc } = view.routeFiles[t.from.file];
-  return `From velocity:${t.resource} in ${loc.path.split('/').pop()}:${t.from.line}.` +
+  return `From ${t.scheme}:${t.resource} in ${loc.path.split('/').pop()}:${t.from.line}.` +
     (t.via === 'name' ? ' Found by file name only: the folder differs, so check it is the right file.' : t.via === 'repo' ? ' It is in another module than that Route file.' : '') +
     (t.others && t.others.length ? ` Also: ${t.others.join(', ')}.` : '');
 }
