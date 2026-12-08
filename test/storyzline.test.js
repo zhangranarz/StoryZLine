@@ -1694,6 +1694,11 @@ test('Velocity templates: the velocity: steps of a route, and their .vm files', 
   const mixed = ['r/templates/a.vm', 'r/template/v1/b.FTL', 'r/templates/c.html', 'r/other/d.ftl'];
   assert.deepStrictEqual(filesInFolders(mixed, ['template', 'templates'], ['.vm', '.ftl']), ['r/template/v1/b.FTL', 'r/templates/a.vm']);
   assert.deepStrictEqual(filesInFolders(mixed, ['*.ftl'], ['.vm', '.ftl']), ['r/template/v1/b.FTL', 'r/other/d.ftl']);
+  // Deep under the folder, the same file name in several versions: each route gets its own.
+  const deep = ['v2', 'v3'].map(v => `src/main/resources/templates/mm/qq/${v}/doSubmitPayment.ftl`);
+  assert.deepStrictEqual(filesInFolders(deep, ['template', 'templates'], ['.vm', '.ftl']), deep);
+  assert.strictEqual(templateName(deep[1]), 'templates/mm/qq/v3/doSubmitPayment.ftl');
+  assert.deepStrictEqual(templateFinder(deep)('src/main/resources/routes/r.xml', 'templates/mm/qq/v3/doSubmitPayment.ftl'), { path: deep[1], how: 'module', others: [] });
   const ftl = 'src/main/resources/templates/a.ftl';
   assert.deepStrictEqual(mergeFiles([{ project: 'P', repo: 'pay', files: [ftl] }, { project: 'P', repo: 'core', files: [ftl] }]), [ftl]);
   // A template in both repositories: the extending one's.
